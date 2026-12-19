@@ -84,7 +84,11 @@ fn xcorr(a: &[f32], b: &[f32]) -> Vec<f32> {
     // Negative lags wrap to the end of the buffer.
     for k in 0..total {
         let lag = k as isize - (b.len() as isize - 1);
-        let idx = if lag < 0 { (n as isize + lag) as usize } else { lag as usize };
+        let idx = if lag < 0 {
+            (n as isize + lag) as usize
+        } else {
+            lag as usize
+        };
         out.push(fa[idx].re / n as f32);
     }
     out
@@ -92,7 +96,12 @@ fn xcorr(a: &[f32], b: &[f32]) -> Vec<f32> {
 
 /// Find where `other` lines up against `reference`. Both are mono samples
 /// at `rate`. `max_shift_s` bounds the search.
-pub fn find_offset(reference: &[f32], other: &[f32], rate: u32, max_shift_s: f64) -> Option<SyncResult> {
+pub fn find_offset(
+    reference: &[f32],
+    other: &[f32],
+    rate: u32,
+    max_shift_s: f64,
+) -> Option<SyncResult> {
     let ra = onset_curve(reference, HOP);
     let rb = onset_curve(other, HOP);
     if ra.len() < 8 || rb.len() < 8 {

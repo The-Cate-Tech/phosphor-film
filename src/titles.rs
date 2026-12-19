@@ -137,7 +137,9 @@ impl TitleSpec {
 
     /// Pango font description for a picture `height` pixels tall.
     pub fn font_desc(&self, height: u32) -> String {
-        let px = (self.size.clamp(0.02, 0.3) * height as f64).round().max(8.0);
+        let px = (self.size.clamp(0.02, 0.3) * height as f64)
+            .round()
+            .max(8.0);
         // Pango sizes in points; GES renders at 72 dpi-equivalent, so px == pt.
         let mut d = self.font_family.trim().to_string();
         if d.is_empty() {

@@ -192,7 +192,11 @@ pub fn paste(p: &mut Project, cb: &Clipboard, at: f64) -> Vec<u64> {
 pub fn snap_to_edge(p: &Project, track: TrackRef, at: f64) -> f64 {
     for c in &p.track(track).clips {
         if c.start < at && at < c.end() {
-            return if at - c.start < c.end() - at { c.start } else { c.end() };
+            return if at - c.start < c.end() - at {
+                c.start
+            } else {
+                c.end()
+            };
         }
     }
     at.max(0.0)
@@ -200,7 +204,10 @@ pub fn snap_to_edge(p: &Project, track: TrackRef, at: f64) -> f64 {
 
 /// Is [a, b) empty on `track`?
 pub fn is_free(p: &Project, track: TrackRef, a: f64, b: f64) -> bool {
-    p.track(track).clips.iter().all(|c| c.end() <= a + EPS || c.start >= b - EPS)
+    p.track(track)
+        .clips
+        .iter()
+        .all(|c| c.end() <= a + EPS || c.start >= b - EPS)
 }
 
 /// Add a new clip at `at` ("Add clip/image" and drag-and-drop). If that spot
@@ -261,7 +268,10 @@ pub fn move_clip(p: &mut Project, id: u64, new_start: f64) -> Result<(), String>
 
 /// Remove a whole clip. Rippled on every track if `ripple`.
 pub fn remove_clip(p: &mut Project, id: u64, ripple: bool) -> Result<Clip, String> {
-    let (t, c) = p.find(id).map(|(t, c)| (t, c.clone())).ok_or(format!("no clip with id {id}"))?;
+    let (t, c) = p
+        .find(id)
+        .map(|(t, c)| (t, c.clone()))
+        .ok_or(format!("no clip with id {id}"))?;
     if ripple {
         delete_range(p, c.start, c.end(), Scope::All);
     } else {
@@ -331,7 +341,9 @@ mod tests {
             let c = &p.track(t).clips;
             assert_eq!(c.len(), 2);
             assert!(close(c[0].duration, 3.0));
-            assert!(close(c[1].start, 3.0) && close(c[1].inpoint, 5.0) && close(c[1].duration, 5.0));
+            assert!(
+                close(c[1].start, 3.0) && close(c[1].inpoint, 5.0) && close(c[1].duration, 5.0)
+            );
             assert_ne!(c[0].id, c[1].id);
         }
         assert!(close(p.duration(), 8.0));

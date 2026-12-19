@@ -15,5 +15,8 @@ pub mod lut;
 pub mod media;
 pub mod narration;
 pub mod project;
+pub mod settings;
+pub mod theme;
 pub mod timeline;
 pub mod titles;
+pub mod ui;

@@ -33,7 +33,9 @@ pub enum Command {
     Status,
     Play,
     Pause,
-    Seek { t: f64 },
+    Seek {
+        t: f64,
+    },
     AddMedia {
         path: String,
         #[serde(default)]
@@ -41,12 +43,34 @@ pub enum Command {
         #[serde(default)]
         at: Option<f64>,
     },
-    Cut { a: f64, b: f64, #[serde(default = "all")] scope: Scope },
-    Copy { a: f64, b: f64, #[serde(default = "all")] scope: Scope },
-    Delete { a: f64, b: f64, #[serde(default = "all")] scope: Scope },
-    Paste { at: f64 },
-    Split { t: f64 },
-    SetDuration { id: u64, seconds: f64 },
+    Cut {
+        a: f64,
+        b: f64,
+        #[serde(default = "all")]
+        scope: Scope,
+    },
+    Copy {
+        a: f64,
+        b: f64,
+        #[serde(default = "all")]
+        scope: Scope,
+    },
+    Delete {
+        a: f64,
+        b: f64,
+        #[serde(default = "all")]
+        scope: Scope,
+    },
+    Paste {
+        at: f64,
+    },
+    Split {
+        t: f64,
+    },
+    SetDuration {
+        id: u64,
+        seconds: f64,
+    },
     Grade {
         id: u64,
         #[serde(default)]
@@ -77,7 +101,10 @@ pub enum Command {
         #[serde(default)]
         crop_to_aspect: Option<f64>,
     },
-    SyncAudio { reference: u64, other: u64 },
+    SyncAudio {
+        reference: u64,
+        other: u64,
+    },
     #[serde(rename = "title.add")]
     TitleAdd {
         text: String,
@@ -103,10 +130,20 @@ pub enum Command {
         size: Option<f64>,
     },
     #[serde(rename = "title.animate")]
-    TitleAnimate { id: u64, animation: Animation },
-    Export { path: String, preset: Preset },
-    Save { path: String },
-    Open { path: String },
+    TitleAnimate {
+        id: u64,
+        animation: Animation,
+    },
+    Export {
+        path: String,
+        preset: Preset,
+    },
+    Save {
+        path: String,
+    },
+    Open {
+        path: String,
+    },
     Undo,
 }
 
@@ -125,10 +162,18 @@ pub struct Reply {
 
 impl Reply {
     pub fn ok(data: serde_json::Value) -> Reply {
-        Reply { ok: true, error: None, data }
+        Reply {
+            ok: true,
+            error: None,
+            data,
+        }
     }
     pub fn err(e: impl Into<String>) -> Reply {
-        Reply { ok: false, error: Some(e.into()), data: serde_json::Value::Null }
+        Reply {
+            ok: false,
+            error: Some(e.into()),
+            data: serde_json::Value::Null,
+        }
     }
 }
 
@@ -145,24 +190,96 @@ pub fn catalogue() -> Vec<(&'static str, &'static str, &'static str)> {
         ("status", "Clips, length, playhead.", r#"{"cmd":"status"}"#),
         ("play", "Start playback.", r#"{"cmd":"play"}"#),
         ("pause", "Stop playback.", r#"{"cmd":"pause"}"#),
-        ("seek", "Move the playhead (seconds).", r#"{"cmd":"seek","t":12.5}"#),
-        ("add_media", "Add a video, audio or image file. Track and time are optional.", r#"{"cmd":"add_media","path":"/home/me/Videos/P1000123.MOV","track":"Video","at":0}"#),
-        ("cut", "Cut a time range to the clipboard (all tracks unless scope says one).", r#"{"cmd":"cut","a":10,"b":14}"#),
-        ("copy", "Copy a time range.", r#"{"cmd":"copy","a":10,"b":14,"scope":{"scope":"one","track":{"Audio":0}}}"#),
-        ("delete", "Delete a time range and close the gap.", r#"{"cmd":"delete","a":3,"b":4.5}"#),
-        ("paste", "Paste the clipboard at a time.", r#"{"cmd":"paste","at":30}"#),
-        ("split", "Split clips at a time.", r#"{"cmd":"split","t":8}"#),
-        ("set_duration", "Make a clip (e.g. a picture) longer or shorter.", r#"{"cmd":"set_duration","id":4,"seconds":6}"#),
-        ("grade", "White balance, brightness (stops), shadows, highlights.", r#"{"cmd":"grade","id":2,"temperature":15,"brightness":0.3,"shadows":20}"#),
-        ("lut", "Apply a .cube/.lut to a clip (null path removes it).", r#"{"cmd":"lut","id":2,"path":"/home/me/LUTs/VLog_to_V709.cube","strength":1.0}"#),
-        ("desqueeze", "Anamorphic desqueeze for a clip.", r#"{"cmd":"desqueeze","id":2,"factor":1.33,"lens_coverage":"Super35","footage_area":"Super35","crop_to_aspect":2.39}"#),
-        ("sync_audio", "Line up an audio clip with a camera clip by their sound.", r#"{"cmd":"sync_audio","reference":2,"other":5}"#),
-        ("title.add", "Add a title card or credits.", r#"{"cmd":"title.add","text":"Phosphor Film","font":"Inter","seconds":5,"animation":"rise"}"#),
-        ("title.edit", "Change a title's text, font or size.", r#"{"cmd":"title.edit","id":7,"text":"New words","font":"DejaVu Serif","size":0.1}"#),
-        ("title.animate", "Animate a title: none, fade, rise, drift, drop.", r#"{"cmd":"title.animate","id":7,"animation":"fade"}"#),
-        ("export", "Export with a preset.", r#"{"cmd":"export","path":"/home/me/Videos/film.mkv","preset":{"preset":"jellyfin","hevc":true}}"#),
-        ("save", "Save the project.", r#"{"cmd":"save","path":"/home/me/Videos/film.pfilm"}"#),
-        ("open", "Open a project.", r#"{"cmd":"open","path":"/home/me/Videos/film.pfilm"}"#),
+        (
+            "seek",
+            "Move the playhead (seconds).",
+            r#"{"cmd":"seek","t":12.5}"#,
+        ),
+        (
+            "add_media",
+            "Add a video, audio or image file. Track and time are optional.",
+            r#"{"cmd":"add_media","path":"/home/me/Videos/P1000123.MOV","track":"Video","at":0}"#,
+        ),
+        (
+            "cut",
+            "Cut a time range to the clipboard (all tracks unless scope says one).",
+            r#"{"cmd":"cut","a":10,"b":14}"#,
+        ),
+        (
+            "copy",
+            "Copy a time range.",
+            r#"{"cmd":"copy","a":10,"b":14,"scope":{"scope":"one","track":{"Audio":0}}}"#,
+        ),
+        (
+            "delete",
+            "Delete a time range and close the gap.",
+            r#"{"cmd":"delete","a":3,"b":4.5}"#,
+        ),
+        (
+            "paste",
+            "Paste the clipboard at a time.",
+            r#"{"cmd":"paste","at":30}"#,
+        ),
+        (
+            "split",
+            "Split clips at a time.",
+            r#"{"cmd":"split","t":8}"#,
+        ),
+        (
+            "set_duration",
+            "Make a clip (e.g. a picture) longer or shorter.",
+            r#"{"cmd":"set_duration","id":4,"seconds":6}"#,
+        ),
+        (
+            "grade",
+            "White balance, brightness (stops), shadows, highlights.",
+            r#"{"cmd":"grade","id":2,"temperature":15,"brightness":0.3,"shadows":20}"#,
+        ),
+        (
+            "lut",
+            "Apply a .cube/.lut to a clip (null path removes it).",
+            r#"{"cmd":"lut","id":2,"path":"/home/me/LUTs/VLog_to_V709.cube","strength":1.0}"#,
+        ),
+        (
+            "desqueeze",
+            "Anamorphic desqueeze for a clip.",
+            r#"{"cmd":"desqueeze","id":2,"factor":1.33,"lens_coverage":"Super35","footage_area":"Super35","crop_to_aspect":2.39}"#,
+        ),
+        (
+            "sync_audio",
+            "Line up an audio clip with a camera clip by their sound.",
+            r#"{"cmd":"sync_audio","reference":2,"other":5}"#,
+        ),
+        (
+            "title.add",
+            "Add a title card or credits.",
+            r#"{"cmd":"title.add","text":"Phosphor Film","font":"Inter","seconds":5,"animation":"rise"}"#,
+        ),
+        (
+            "title.edit",
+            "Change a title's text, font or size.",
+            r#"{"cmd":"title.edit","id":7,"text":"New words","font":"DejaVu Serif","size":0.1}"#,
+        ),
+        (
+            "title.animate",
+            "Animate a title: none, fade, rise, drift, drop.",
+            r#"{"cmd":"title.animate","id":7,"animation":"fade"}"#,
+        ),
+        (
+            "export",
+            "Export with a preset.",
+            r#"{"cmd":"export","path":"/home/me/Videos/film.mkv","preset":{"preset":"jellyfin","hevc":true}}"#,
+        ),
+        (
+            "save",
+            "Save the project.",
+            r#"{"cmd":"save","path":"/home/me/Videos/film.pfilm"}"#,
+        ),
+        (
+            "open",
+            "Open a project.",
+            r#"{"cmd":"open","path":"/home/me/Videos/film.pfilm"}"#,
+        ),
         ("undo", "Undo the last change.", r#"{"cmd":"undo"}"#),
     ]
 }
@@ -232,7 +349,13 @@ fn handle(stream: UnixStream, tx: mpsc::Sender<Request>) {
         let reply = match parse(&line) {
             Ok(command) => {
                 let (rtx, rrx) = mpsc::channel();
-                if tx.send(Request { command, reply: rtx }).is_err() {
+                if tx
+                    .send(Request {
+                        command,
+                        reply: rtx,
+                    })
+                    .is_err()
+                {
                     Reply::err("Film is closing")
                 } else {
                     rrx.recv_timeout(std::time::Duration::from_secs(600))
@@ -257,10 +380,13 @@ pub fn send(json: &str) -> Result<Reply, String> {
          Preferences > Let Phosphor control Film."
             .to_string()
     })?;
-    s.write_all(json.trim().as_bytes()).map_err(|e| e.to_string())?;
+    s.write_all(json.trim().as_bytes())
+        .map_err(|e| e.to_string())?;
     s.write_all(b"\n").map_err(|e| e.to_string())?;
     let mut line = String::new();
-    BufReader::new(s).read_line(&mut line).map_err(|e| e.to_string())?;
+    BufReader::new(s)
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&line).map_err(|e| e.to_string())
 }
 
@@ -281,13 +407,19 @@ mod tests {
     fn scope_defaults_to_all() {
         assert_eq!(
             parse(r#"{"cmd":"delete","a":1,"b":2}"#).unwrap(),
-            Command::Delete { a: 1.0, b: 2.0, scope: Scope::All }
+            Command::Delete {
+                a: 1.0,
+                b: 2.0,
+                scope: Scope::All
+            }
         );
     }
 
     #[test]
     fn bad_json_is_a_friendly_error() {
-        assert!(parse("make it pretty").unwrap_err().contains("not a Phosphor Film command"));
+        assert!(parse("make it pretty")
+            .unwrap_err()
+            .contains("not a Phosphor Film command"));
     }
 
     #[test]
@@ -295,12 +427,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::env::set_var("XDG_RUNTIME_DIR", dir.path());
         let (_server, rx) = serve().unwrap();
-        let mode = std::fs::metadata(socket_path()).unwrap().permissions().mode() & 0o777;
+        let mode = std::fs::metadata(socket_path())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(mode, 0o600);
         std::thread::spawn(move || {
             let req = rx.recv().unwrap();
             assert_eq!(req.command, Command::Ping);
-            req.reply.send(Reply::ok(serde_json::json!("pong"))).unwrap();
+            req.reply
+                .send(Reply::ok(serde_json::json!("pong")))
+                .unwrap();
         });
         let r = send(r#"{"cmd":"ping"}"#).unwrap();
         assert!(r.ok);

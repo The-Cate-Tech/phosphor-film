@@ -1,0 +1,28 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libges-1.0-dev \
+            gstreamer1.0-plugins-bad gstreamer1.0-gl pkg-config libfuse2t64
+      - uses: dtolnay/rust-toolchain@stable
+      - run: build-aux/appimage/build-appimage.sh
+      - run: |
+          v=${GITHUB_REF_NAME#v}
+          git archive --format=tar.gz --prefix=phosphor-film-$v/ -o dist/phosphor-film-$v.tar.gz $GITHUB_REF_NAME
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body_path: CHANGELOG.md

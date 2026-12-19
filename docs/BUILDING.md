@@ -1,0 +1,67 @@
+# Building, packaging, releasing
+
+## Dependencies
+
+| Distro | Command |
+|---|---|
+| Rocky / RHEL 10 | `sudo dnf install -y epel-release && sudo dnf config-manager --set-enabled crb && sudo dnf install -y gtk4-devel libadwaita-devel gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel gcc pkgconf` then `scripts/build-ges.sh` (EL10 has no GES package) |
+| Fedora | `sudo dnf install -y gtk4-devel libadwaita-devel gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel gstreamer1-editing-services-devel gcc` |
+| Debian 13 / Ubuntu 24.04 | `sudo apt install libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libges-1.0-dev gstreamer1.0-gl build-essential pkg-config` |
+| Arch | `sudo pacman -S --needed gtk4 libadwaita gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-editing-services base-devel` |
+
+Plus Rust (rustup, stable ≥ 1.92). Codecs for camera files: docs/CODECS.md.
+
+## Build and run
+```
+cargo build --release
+./target/release/phosphor-film --selftest
+./target/release/phosphor-film
+```
+Install for your user:
+```
+install -Dm755 target/release/phosphor-film ~/.local/bin/phosphor-film
+install -Dm644 data/io.github.the_cate_tech.PhosphorFilm.desktop -t ~/.local/share/applications/
+cp -r data/icons/hicolor ~/.local/share/icons/
+```
+
+## Tests
+```
+cargo test                       # 61 unit + 3 end-to-end (needs an H.264 encoder)
+DISPLAY=:0 cargo test gpu        # GPU grade vs CPU grade (needs OpenGL)
+cargo build --release && cargo test --release --no-run && scripts/test-distros.sh
+```
+`test-distros.sh` runs the release binary and both test suites in clean
+Rocky 10, Fedora, Arch and Debian containers with each distro's own
+libraries, plus a GUI start-up check (Xvfb, or Weston headless on EL10).
+
+## AppImage
+```
+build-aux/appimage/build-appimage.sh      # → dist/Phosphor-Film-<ver>-x86_64.AppImage
+```
+Built on Ubuntu 24.04 (glibc 2.39). Bundles GES only; uses the host's GTK,
+libadwaita, GStreamer and codecs (docs/DECISIONS.md D14).
+
+### Run the AppImage
+The host needs GTK 4, libadwaita and GStreamer (any GNOME or KDE desktop
+install has them), plus codecs for camera files.
+
+## Flatpak
+```
+flatpak install --user flathub org.gnome.Sdk//50 org.gnome.Platform//50 org.freedesktop.Sdk.Extension.rust-stable//25.08
+flatpak-builder --user --install --force-clean flatpak-build build-aux/flatpak/io.github.the_cate_tech.PhosphorFilm.yml
+flatpak-builder --repo=repo --force-clean flatpak-build build-aux/flatpak/io.github.the_cate_tech.PhosphorFilm.yml
+flatpak build-bundle repo dist/phosphor-film.flatpak io.github.the_cate_tech.PhosphorFilm
+```
+Flathub later needs `cargo-sources.json` (flatpak-cargo-generator) instead of build-time network.
+
+## Source tarball
+```
+git archive --format=tar.gz --prefix=phosphor-film-0.1.0/ -o dist/phosphor-film-0.1.0.tar.gz v0.1.0
+```
+`dist/phosphor-film-0.1.0-vendored.tar.gz` (made with `cargo vendor`) builds offline.
+
+## Release checklist
+1. `cargo test`, `scripts/test-distros.sh`, manual list in docs/TESTING.md on a real desktop.
+2. Bump `Cargo.toml` version, `metainfo.xml` release, `CHANGELOG.md`.
+3. Tag `vX.Y.Z` on the workstation; build AppImage + Flatpak bundle + tarballs.
+4. `gh release create vX.Y.Z dist/* --notes-file CHANGELOG.md`.

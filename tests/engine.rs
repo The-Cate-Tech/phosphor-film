@@ -6,9 +6,26 @@
 use phosphor_film::{audiosync, edit, export, media, project, timeline, titles};
 use std::path::{Path, PathBuf};
 
+/// The tests make H.264 camera files, which needs an H.264 encoder.
+/// Distros without patented codecs installed skip them (and say so).
+fn can_run() -> bool {
+    init();
+    let ok = ["x264enc", "openh264enc", "nvh264enc"]
+        .iter()
+        .any(|e| gst::ElementFactory::find(e).is_some())
+        && ["avdec_h264", "openh264dec", "nvh264dec"]
+            .iter()
+            .any(|e| gst::ElementFactory::find(e).is_some());
+    if !ok {
+        println!("SKIPPED: no H.264 encoder/decoder installed (see docs/CODECS.md)");
+    }
+    ok
+}
+
 fn init() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        phosphor_film::gstplugin::add_local_plugin_paths();
         gst::init().unwrap();
         ges::init().unwrap();
         phosphor_film::gstplugin::register().unwrap();
@@ -136,7 +153,9 @@ fn factories() -> Vec<String> {
 
 #[test]
 fn probe_sync_edit_and_export() {
-    init();
+    if !can_run() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cam = camera_clip(dir.path(), "P1000001.MOV", 6, 640, 360, 1.5);
     let rec = wav_recorder(dir.path(), 8, 3.25);
@@ -157,18 +176,38 @@ fn probe_sync_edit_and_export() {
 
     // Build a project: camera clip, synced recorder, a picture, a title.
     let mut p = project::Project::default();
-    p.canvas = project::Canvas { width: 640, height: 360, fps_num: 24, fps_den: 1 };
+    p.canvas = project::Canvas {
+        width: 640,
+        height: 360,
+        fps_num: 24,
+        fps_den: 1,
+    };
     let cam_id = edit::add_clip(&mut p, project::TrackRef::Video, media_clip(&cam, 0.0), 0.0);
-    let rec_id = edit::add_clip(&mut p, project::TrackRef::Audio(0), media_clip(&rec, 0.0), 0.0);
+    let rec_id = edit::add_clip(
+        &mut p,
+        project::TrackRef::Audio(0),
+        media_clip(&rec, 0.0),
+        0.0,
+    );
     edit::move_clip(&mut p, rec_id, r.offset_s).unwrap();
-    let img = edit::add_clip(&mut p, project::TrackRef::Video, media_clip(&still, 0.0), 6.0);
+    let img = edit::add_clip(
+        &mut p,
+        project::TrackRef::Video,
+        media_clip(&still, 0.0),
+        6.0,
+    );
     edit::set_duration(&mut p, img, 2.0).unwrap();
     let mut t = media_clip(&still, 0.0);
-    t.kind = project::ClipKind::Title(titles::TitleSpec { text: "Phosphor Film\ntest".into(), ..Default::default() });
+    t.kind = project::ClipKind::Title(titles::TitleSpec {
+        text: "Phosphor Film\ntest".into(),
+        ..Default::default()
+    });
     t.duration = 2.0;
     edit::add_clip(&mut p, project::TrackRef::Video, t, 8.0);
     let mut credits = media_clip(&still, 0.0);
-    credits.kind = project::ClipKind::Title(titles::TitleSpec::credits("Directed by\nDennis\n\nMade with\nPhosphor Film"));
+    credits.kind = project::ClipKind::Title(titles::TitleSpec::credits(
+        "Directed by\nDennis\n\nMade with\nPhosphor Film",
+    ));
     credits.duration = 2.0;
     edit::add_clip(&mut p, project::TrackRef::Video, credits, 10.0);
     // A grade with a LUT on the camera clip.
@@ -177,7 +216,12 @@ fn probe_sync_edit_and_export() {
     for b in 0..2 {
         for g in 0..2 {
             for rr in 0..2 {
-                cube.push_str(&format!("{} {} {}\n", (rr as f32 * 0.9 + 0.1), g as f32, b as f32 * 0.8));
+                cube.push_str(&format!(
+                    "{} {} {}\n",
+                    (rr as f32 * 0.9 + 0.1),
+                    g as f32,
+                    b as f32 * 0.8
+                ));
             }
         }
     }
@@ -199,13 +243,24 @@ fn probe_sync_edit_and_export() {
     assert_eq!(p, p2);
 
     // Export, Jellyfin preset (H.264 so it runs on any test machine).
-    let plan = export::plan(export::Preset::Jellyfin { hevc: false }, total, 640, 360, &factories()).unwrap();
+    let plan = export::plan(
+        export::Preset::Jellyfin { hevc: false },
+        total,
+        640,
+        360,
+        &factories(),
+    )
+    .unwrap();
     let out = dir.path().join(format!("out.{}", plan.extension));
     let mut last = 0.0;
     timeline::render_blocking(&p2, &plan, &out, false, |f| last = f).unwrap();
     assert!(last >= 0.99);
     let o = media::probe(&out).unwrap();
-    assert!((o.duration - total).abs() < 0.25, "exported {} vs {total}", o.duration);
+    assert!(
+        (o.duration - total).abs() < 0.25,
+        "exported {} vs {total}",
+        o.duration
+    );
     let ov = o.video.unwrap();
     assert_eq!((ov.width, ov.height), (640, 360));
     assert!(o.audio_streams >= 1);
@@ -213,7 +268,9 @@ fn probe_sync_edit_and_export() {
 
 #[test]
 fn anamorphic_export_has_desqueezed_shape() {
-    init();
+    if !can_run() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     // 1.33x lens on 16:9 footage -> ~2.37:1.
     let cam = camera_clip(dir.path(), "ana.MOV", 2, 640, 360, 0.5);
@@ -221,11 +278,80 @@ fn anamorphic_export_has_desqueezed_shape() {
     let mut c = media_clip(&cam, 0.0);
     c.desqueeze.factor = 1.33;
     let g = c.desqueeze.geometry(640, 360);
-    p.canvas = project::Canvas { width: g.out_w, height: g.out_h, fps_num: 24, fps_den: 1 };
+    p.canvas = project::Canvas {
+        width: g.out_w,
+        height: g.out_h,
+        fps_num: 24,
+        fps_den: 1,
+    };
     edit::add_clip(&mut p, project::TrackRef::Video, c, 0.0);
-    let plan = export::plan(export::Preset::Jellyfin { hevc: false }, p.duration(), g.out_w, g.out_h, &factories()).unwrap();
+    let plan = export::plan(
+        export::Preset::Jellyfin { hevc: false },
+        p.duration(),
+        g.out_w,
+        g.out_h,
+        &factories(),
+    )
+    .unwrap();
     let out = dir.path().join("ana.mkv");
     timeline::render_blocking(&p, &plan, &out, false, |_| {}).unwrap();
     let v = media::probe(&out).unwrap().video.unwrap();
     assert_eq!((v.width, v.height), (850, 360));
+}
+
+#[test]
+fn animated_titles_attach_and_render() {
+    if !can_run() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = project::Project::default();
+    p.canvas = project::Canvas {
+        width: 640,
+        height: 360,
+        fps_num: 24,
+        fps_den: 1,
+    };
+    for (i, a) in [
+        titles::Animation::Rise,
+        titles::Animation::Drift,
+        titles::Animation::Drop,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let spec = titles::TitleSpec {
+            text: format!("Title {i}"),
+            animation: a,
+            ..Default::default()
+        };
+        let c = project::Clip {
+            id: 0,
+            kind: project::ClipKind::Title(spec),
+            start: 0.0,
+            inpoint: 0.0,
+            duration: 1.5,
+            grade: Default::default(),
+            desqueeze: Default::default(),
+            volume: 1.0,
+            muted: false,
+        };
+        let at = p.duration();
+        edit::add_clip(&mut p, project::TrackRef::Video, c, at);
+    }
+    let mut eng = timeline::Engine::new(false).unwrap();
+    eng.set_output(640, 360, 24, 1);
+    eng.rebuild(&p).unwrap();
+    drop(eng);
+    let plan = export::plan(
+        export::Preset::Jellyfin { hevc: false },
+        p.duration(),
+        640,
+        360,
+        &factories(),
+    )
+    .unwrap();
+    let out = dir.path().join("titles.mkv");
+    timeline::render_blocking(&p, &plan, &out, false, |_| {}).unwrap();
+    assert!((media::probe(&out).unwrap().duration - 4.5).abs() < 0.2);
 }
