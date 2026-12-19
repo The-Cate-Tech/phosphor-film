@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Dennis Walter Godowsky
+//! Phosphor Film. The GUI lives in `ui`; everything else is usable (and
+//! tested) without a window.
+
+pub mod audiosync;
+pub mod codecs;
+pub mod commands;
+pub mod desqueeze;
+pub mod edit;
+pub mod export;
+pub mod grade;
+pub mod gstplugin;
+pub mod lut;
+pub mod media;
+pub mod narration;
+pub mod project;
+pub mod timeline;
+pub mod titles;
