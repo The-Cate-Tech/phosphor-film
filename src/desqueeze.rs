@@ -253,7 +253,9 @@ impl Desqueeze {
 /// Fit a canvas size under encoder limits, keeping the shape.
 /// H.264 encoders (NVENC included) top out at 4096 wide; HEVC at 8192.
 pub fn fit_within(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
-    let s = (max_w as f64 / w as f64).min(max_h as f64 / h as f64).min(1.0);
+    let s = (max_w as f64 / w as f64)
+        .min(max_h as f64 / h as f64)
+        .min(1.0);
     (even(w as f64 * s), even(h as f64 * s))
 }
 
@@ -270,7 +272,14 @@ pub struct Placement {
 
 /// Place `src` (with its desqueeze) on a canvas, filling it ("cover") or
 /// fitting inside it with bars ("contain").
-pub fn place(d: &Desqueeze, src_w: u32, src_h: u32, canvas_w: u32, canvas_h: u32, cover: bool) -> Placement {
+pub fn place(
+    d: &Desqueeze,
+    src_w: u32,
+    src_h: u32,
+    canvas_w: u32,
+    canvas_h: u32,
+    cover: bool,
+) -> Placement {
     let g = d.geometry(src_w, src_h);
     let (cw, ch) = (canvas_w as f64, canvas_h as f64);
     let sx = cw / g.out_w as f64;

@@ -95,7 +95,13 @@ pub struct Plan {
     pub notes: Vec<String>,
 }
 
-pub const H264_FACTORIES: &[&str] = &["nvh264enc", "nvcudah264enc", "x264enc", "vah264enc", "openh264enc"];
+pub const H264_FACTORIES: &[&str] = &[
+    "nvh264enc",
+    "nvcudah264enc",
+    "x264enc",
+    "vah264enc",
+    "openh264enc",
+];
 pub const HEVC_FACTORIES: &[&str] = &["nvh265enc", "nvcudah265enc", "x265enc", "vah265enc"];
 pub const AC3_FACTORIES: &[&str] = &["avenc_ac3"];
 pub const AAC_FACTORIES: &[&str] = &["fdkaacenc", "voaacenc", "avenc_aac"];
@@ -150,7 +156,10 @@ pub fn plan(
                 ));
             }
             if fill > BD_MAX_VIDEO_KBPS as f64 {
-                notes.push("Capped at the Blu-ray maximum of 40 Mbit/s; the disc will have room left.".into());
+                notes.push(
+                    "Capped at the Blu-ray maximum of 40 Mbit/s; the disc will have room left."
+                        .into(),
+                );
             }
             // Blu-ray is 1920x1080; wider pictures get black bars top and bottom.
             let (w, h) = (1920, 1080);
@@ -162,7 +171,8 @@ pub fn plan(
                 codec: Codec::H264,
                 uses_gpu: is_gpu_encoder(&vf),
                 video_factory: vf,
-                video_caps: "video/x-h264,profile=high,level=(string)4.1,stream-format=byte-stream".into(),
+                video_caps: "video/x-h264,profile=high,level=(string)4.1,stream-format=byte-stream"
+                    .into(),
                 video_kbps: Some(kbps),
                 constant_quality: None,
                 width: w,
@@ -180,9 +190,13 @@ pub fn plan(
             let (vf, codec) = match pick(available, HEVC_FACTORIES) {
                 Some(f) => (f, Codec::Hevc10),
                 None => {
-                    notes.push("No HEVC encoder found; using H.264 (bigger files for the same look).".into());
+                    notes.push(
+                        "No HEVC encoder found; using H.264 (bigger files for the same look)."
+                            .into(),
+                    );
                     (
-                        pick(available, H264_FACTORIES).ok_or("no video encoder is installed (see Codecs)")?,
+                        pick(available, H264_FACTORIES)
+                            .ok_or("no video encoder is installed (see Codecs)")?,
                         Codec::H264,
                     )
                 }
@@ -190,7 +204,11 @@ pub fn plan(
             let (af, acaps, audio) = audio_pick(available)?;
             let fill = fill_kbps(disc.usable_bytes(), duration_s, audio);
             if fill < ARCHIVE_MIN_KBPS as f64 {
-                return Err(format!("{:.0} minutes won't fit {} at a watchable quality", duration_s / 60.0, disc.label()));
+                return Err(format!(
+                    "{:.0} minutes won't fit {} at a watchable quality",
+                    duration_s / 60.0,
+                    disc.label()
+                ));
             }
             let kbps = fill.min(ARCHIVE_MAX_KBPS as f64).round() as u32;
             if fill > ARCHIVE_MAX_KBPS as f64 {
@@ -224,11 +242,18 @@ pub fn plan(
                     Some(f) => (f, Codec::Hevc10),
                     None => {
                         notes.push("No HEVC encoder found; using H.264.".into());
-                        (pick(available, H264_FACTORIES).ok_or("no video encoder is installed")?, Codec::H264)
+                        (
+                            pick(available, H264_FACTORIES)
+                                .ok_or("no video encoder is installed")?,
+                            Codec::H264,
+                        )
                     }
                 }
             } else {
-                (pick(available, H264_FACTORIES).ok_or("no H.264 encoder is installed")?, Codec::H264)
+                (
+                    pick(available, H264_FACTORIES).ok_or("no H.264 encoder is installed")?,
+                    Codec::H264,
+                )
             };
             let (af, acaps, audio) = audio_pick(available)?;
             let (w, h) = limit_for(codec, canvas_w, canvas_h, &mut notes);
@@ -279,7 +304,10 @@ fn limit_for(codec: Codec, w: u32, h: u32, notes: &mut Vec<String>) -> (u32, u32
     };
     let r = crate::desqueeze::fit_within(w, h, mw, mh);
     if r != (w, h) {
-        notes.push(format!("Scaled from {w}x{h} to {}x{} to stay within the encoder's limit.", r.0, r.1));
+        notes.push(format!(
+            "Scaled from {w}x{h} to {}x{} to stay within the encoder's limit.",
+            r.0, r.1
+        ));
     }
     r
 }
@@ -346,7 +374,14 @@ mod tests {
 
     #[test]
     fn jellyfin_constant_quality() {
-        let p = plan(Preset::Jellyfin { hevc: true }, 600.0, 11904, 3968, &avail(&["nvh265enc", "opusenc"])).unwrap();
+        let p = plan(
+            Preset::Jellyfin { hevc: true },
+            600.0,
+            11904,
+            3968,
+            &avail(&["nvh265enc", "opusenc"]),
+        )
+        .unwrap();
         assert_eq!(p.constant_quality, Some(22));
         assert_eq!(p.audio_factory, "opusenc");
         assert!(p.width <= 8192);
@@ -354,7 +389,14 @@ mod tests {
 
     #[test]
     fn missing_encoders_explain_themselves() {
-        let e = plan(Preset::Jellyfin { hevc: false }, 60.0, 1920, 1080, &avail(&["opusenc"])).unwrap_err();
+        let e = plan(
+            Preset::Jellyfin { hevc: false },
+            60.0,
+            1920,
+            1080,
+            &avail(&["opusenc"]),
+        )
+        .unwrap_err();
         assert!(e.contains("H.264"));
     }
 }

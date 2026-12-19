@@ -77,7 +77,11 @@ pub fn describe_video_caps(caps: &str) -> (String, u32, String) {
     let depth = caps
         .find("bit-depth-luma=(uint)")
         .and_then(|i| caps[i + 21..].split([',', ';']).next()?.parse().ok())
-        .unwrap_or(if profile.contains("10") || profile.contains("4:2:2") { 10 } else { 8 });
+        .unwrap_or(if profile.contains("10") || profile.contains("4:2:2") {
+            10
+        } else {
+            8
+        });
     let prores = if codec == "Apple ProRes" {
         match field("variant").as_deref() {
             Some("hq") => " 422 HQ",
@@ -126,20 +130,28 @@ pub fn decode_notes(v: &VideoInfo, nvdec_h264: bool, nvdec_h265: bool) -> Vec<St
 
 pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
     let uri = to_uri(path);
-    let disc = gst_pbutils::Discoverer::new(gst::ClockTime::from_seconds(20)).map_err(|e| e.to_string())?;
+    let disc = gst_pbutils::Discoverer::new(gst::ClockTime::from_seconds(20))
+        .map_err(|e| e.to_string())?;
     let info = disc
         .discover_uri(&uri)
         .map_err(|e| format!("can't read {}: {e}", path.display()))?;
     let mut m = MediaInfo {
         uri,
-        duration: info.duration().map(|d| d.nseconds() as f64 / 1e9).unwrap_or(0.0),
+        duration: info
+            .duration()
+            .map(|d| d.nseconds() as f64 / 1e9)
+            .unwrap_or(0.0),
         ..Default::default()
     };
     if let Some(vs) = info.video_streams().into_iter().next() {
         let caps = vs.caps().map(|c| c.to_string()).unwrap_or_default();
         let (format, depth, chroma) = describe_video_caps(&caps);
         let fr = vs.framerate();
-        let fps = if fr.denom() > 0 { fr.numer() as f64 / fr.denom() as f64 } else { 0.0 };
+        let fps = if fr.denom() > 0 {
+            fr.numer() as f64 / fr.denom() as f64
+        } else {
+            0.0
+        };
         m.is_image = vs.is_image() || is_image_path(path);
         m.video = Some(VideoInfo {
             width: vs.width(),

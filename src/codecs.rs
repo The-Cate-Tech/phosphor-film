@@ -199,7 +199,8 @@ pub fn install_commands(d: Distro) -> Vec<String> {
             "sudo dnf install -y epel-release".into(),
             "sudo dnf config-manager --set-enabled crb".into(),
             "sudo dnf install -y https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm".into(),
-            "sudo dnf install -y gstreamer1-libav gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly".into(),
+            "sudo dnf install -y ffmpeg-libs".into(),
+            "sudo dnf install -y gstreamer1-plugin-libav gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly".into(),
         ],
         Distro::Fedora => vec![
             "sudo dnf install -y https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm".into(),
@@ -245,8 +246,13 @@ pub fn check() -> Vec<NeedStatus> {
     NEEDS
         .iter()
         .map(|n| {
-            let (present, missing): (Vec<&str>, Vec<&str>) = n.elements.iter().partition(|e| element_exists(e));
-            NeedStatus { need: n, present, missing }
+            let (present, missing): (Vec<&str>, Vec<&str>) =
+                n.elements.iter().partition(|e| element_exists(e));
+            NeedStatus {
+                need: n,
+                present,
+                missing,
+            }
         })
         .collect()
 }
@@ -268,7 +274,11 @@ pub fn set_gpu_decode(enabled: bool) -> Vec<String> {
     let mut changed = Vec::new();
     for name in ["nvh265dec", "nvh264dec", "nvav1dec", "nvvp9dec"] {
         if let Some(f) = gst::ElementFactory::find(name) {
-            let rank = if enabled { gst::Rank::PRIMARY + 10 } else { gst::Rank::NONE };
+            let rank = if enabled {
+                gst::Rank::PRIMARY + 10
+            } else {
+                gst::Rank::NONE
+            };
             f.set_rank(rank);
             changed.push(name.to_string());
         }
@@ -279,19 +289,33 @@ pub fn set_gpu_decode(enabled: bool) -> Vec<String> {
 /// Human report for `--check-codecs`.
 pub fn report() -> String {
     let mut s = String::new();
-    s.push_str(&format!("Phosphor Film codec check ({})\n", gst::version_string()));
+    s.push_str(&format!(
+        "Phosphor Film codec check ({})\n",
+        gst::version_string()
+    ));
     for st in check() {
-        let mark = if st.satisfied() { "OK     " } else if st.need.essential { "MISSING" } else { "absent " };
+        let mark = if st.satisfied() {
+            "OK     "
+        } else if st.need.essential {
+            "MISSING"
+        } else {
+            "absent "
+        };
         s.push_str(&format!("[{mark}] {}\n", st.need.title));
         if !st.present.is_empty() {
             s.push_str(&format!("          have: {}\n", st.present.join(", ")));
         }
         if !st.satisfied() && !st.missing.is_empty() {
-            s.push_str(&format!("          need one of: {}\n", st.missing.join(", ")));
+            s.push_str(&format!(
+                "          need one of: {}\n",
+                st.missing.join(", ")
+            ));
         }
     }
     let d = detect_distro();
-    s.push_str(&format!("\nDistribution: {d:?}\nPatented-format codecs, if you choose to install them:\n"));
+    s.push_str(&format!(
+        "\nDistribution: {d:?}\nPatented-format codecs, if you choose to install them:\n"
+    ));
     for c in install_commands(d) {
         s.push_str(&format!("  {c}\n"));
     }
@@ -305,12 +329,21 @@ mod tests {
 
     #[test]
     fn distro_detection() {
-        assert_eq!(distro_from_os_release("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n"), Distro::RhelLike);
+        assert_eq!(
+            distro_from_os_release("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n"),
+            Distro::RhelLike
+        );
         assert_eq!(distro_from_os_release("ID=fedora\n"), Distro::Fedora);
         assert_eq!(distro_from_os_release("ID=debian\n"), Distro::Debian);
-        assert_eq!(distro_from_os_release("ID=ubuntu\nID_LIKE=debian\n"), Distro::Debian);
+        assert_eq!(
+            distro_from_os_release("ID=ubuntu\nID_LIKE=debian\n"),
+            Distro::Debian
+        );
         assert_eq!(distro_from_os_release("ID=arch\n"), Distro::Arch);
-        assert_eq!(distro_from_os_release("ID=endeavouros\nID_LIKE=arch\n"), Distro::Arch);
+        assert_eq!(
+            distro_from_os_release("ID=endeavouros\nID_LIKE=arch\n"),
+            Distro::Arch
+        );
     }
 
     #[test]

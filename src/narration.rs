@@ -42,7 +42,8 @@ impl Recorder {
     /// on the pipeline bus; read them with `levels`.
     pub fn start(start_at: f64) -> Result<Recorder, String> {
         let dir = takes_dir();
-        std::fs::create_dir_all(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("can't create {}: {e}", dir.display()))?;
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -79,7 +80,9 @@ impl Recorder {
     /// Drain level messages: peak dB values since the last call.
     pub fn levels(&self) -> Vec<f64> {
         let mut out = Vec::new();
-        let Some(bus) = self.pipeline.bus() else { return out };
+        let Some(bus) = self.pipeline.bus() else {
+            return out;
+        };
         while let Some(msg) = bus.pop() {
             if let gst::MessageView::Element(e) = msg.view() {
                 if let Some(s) = e.structure() {

@@ -34,7 +34,6 @@ pub fn secs(t: gst::ClockTime) -> f64 {
 /// How the canvas maps onto the output frame (export letterboxing).
 #[derive(Clone, Copy, Debug)]
 struct Frame {
-    out_w: u32,
     out_h: u32,
     scale: f64,
     off_x: f64,
@@ -45,7 +44,6 @@ impl Frame {
     fn new(canvas_w: u32, canvas_h: u32, out_w: u32, out_h: u32) -> Frame {
         let scale = (out_w as f64 / canvas_w as f64).min(out_h as f64 / canvas_h as f64);
         Frame {
-            out_w,
             out_h,
             scale,
             off_x: (out_w as f64 - canvas_w as f64 * scale) / 2.0,
@@ -58,7 +56,7 @@ pub struct Engine {
     pub timeline: ges::Timeline,
     pub pipeline: ges::Pipeline,
     video_track: ges::VideoTrack,
-    audio_track: ges::AudioTrack,
+    _audio_track: ges::AudioTrack,
     pub gpu_grade: bool,
     /// Output size of the video track (preview may be smaller than the canvas).
     out: (u32, u32),
@@ -71,18 +69,27 @@ impl Engine {
         let timeline = ges::Timeline::new();
         let video_track = ges::VideoTrack::new();
         let audio_track = ges::AudioTrack::new();
-        timeline.add_track(&video_track).map_err(|e| e.to_string())?;
-        timeline.add_track(&audio_track).map_err(|e| e.to_string())?;
+        timeline
+            .add_track(&video_track)
+            .map_err(|e| e.to_string())?;
+        timeline
+            .add_track(&audio_track)
+            .map_err(|e| e.to_string())?;
         audio_track.set_restriction_caps(
-            &gst::Caps::builder("audio/x-raw").field("rate", 48000i32).field("channels", 2i32).build(),
+            &gst::Caps::builder("audio/x-raw")
+                .field("rate", 48000i32)
+                .field("channels", 2i32)
+                .build(),
         );
         let pipeline = ges::Pipeline::new();
-        pipeline.set_timeline(&timeline).map_err(|e| e.to_string())?;
+        pipeline
+            .set_timeline(&timeline)
+            .map_err(|e| e.to_string())?;
         Ok(Engine {
             timeline,
             pipeline,
             video_track,
-            audio_track,
+            _audio_track: audio_track,
             gpu_grade,
             out: (1920, 1080),
         })
@@ -111,7 +118,11 @@ impl Engine {
             layer.set_auto_transition(false);
             let track = p.track(t);
             for c in &track.clips {
-                let vol = if track.muted { 0.0 } else { track.volume * c.volume };
+                let vol = if track.muted {
+                    0.0
+                } else {
+                    track.volume * c.volume
+                };
                 if let Err(e) = self.add_clip(&layer, t, c, p, frame, vol) {
                     // One unreadable file shouldn't stop the rest from playing.
                     eprintln!("phosphor-film: skipped clip {} ({}): {e}", c.id, c.name());
@@ -122,9 +133,24 @@ impl Engine {
         Ok(())
     }
 
-    fn add_clip(&self, layer: &ges::Layer, t: TrackRef, c: &Clip, p: &Project, frame: Frame, vol: f64) -> Result<(), String> {
+    fn add_clip(
+        &self,
+        layer: &ges::Layer,
+        t: TrackRef,
+        c: &Clip,
+        p: &Project,
+        frame: Frame,
+        vol: f64,
+    ) -> Result<(), String> {
         match &c.kind {
-            ClipKind::Media { path, has_video, has_audio, src_w, src_h, .. } => {
+            ClipKind::Media {
+                path,
+                has_video,
+                has_audio,
+                src_w,
+                src_h,
+                ..
+            } => {
                 let uri = crate::media::to_uri(std::path::Path::new(path));
                 let clip = ges::UriClip::new(&uri).map_err(|e| e.to_string())?;
                 let mut formats = ges::TrackType::empty();
@@ -145,7 +171,7 @@ impl Engine {
                     self.add_grade(clip.upcast_ref(), c)?;
                 }
                 if formats.contains(ges::TrackType::AUDIO) {
-                    let _ = clip.set_child_property("volume", &vol.to_value());
+                    let _ = clip.set_child_property("volume", vol.to_value());
                 }
             }
             ClipKind::Image { path, src_w, src_h } => {
@@ -157,7 +183,14 @@ impl Engine {
                 clip.set_duration(ns(c.duration));
                 layer.add_clip(&clip).map_err(|e| e.to_string())?;
                 // Pictures fit inside the frame (bars), they aren't cropped.
-                let pl = desqueeze::place(&c.desqueeze, *src_w, *src_h, p.canvas.width, p.canvas.height, false);
+                let pl = desqueeze::place(
+                    &c.desqueeze,
+                    *src_w,
+                    *src_h,
+                    p.canvas.width,
+                    p.canvas.height,
+                    false,
+                );
                 self.set_placement(clip.upcast_ref(), pl, frame);
                 self.add_grade(clip.upcast_ref(), c)?;
             }
@@ -167,15 +200,22 @@ impl Engine {
                 clip.set_duration(ns(c.duration));
                 layer.add_clip(&clip).map_err(|e| e.to_string())?;
                 let h = frame.out_h;
-                let _ = clip.set_child_property("text", &spec.text.to_value());
-                let _ = clip.set_child_property("font-desc", &spec.font_desc((h as f64 * 1.0) as u32).to_value());
-                let _ = clip.set_child_property("color", &spec.color.to_value());
-                let _ = clip.set_child_property("foreground-color", &spec.background.to_value());
-                set_enum_child(clip.upcast_ref(), "halignment", match spec.halign {
-                    crate::titles::HAlign::Left => "left",
-                    crate::titles::HAlign::Center => "center",
-                    crate::titles::HAlign::Right => "right",
-                });
+                let _ = clip.set_child_property("text", spec.text.to_value());
+                let _ = clip.set_child_property(
+                    "font-desc",
+                    spec.font_desc((h as f64 * 1.0) as u32).to_value(),
+                );
+                let _ = clip.set_child_property("color", spec.color.to_value());
+                let _ = clip.set_child_property("foreground-color", spec.background.to_value());
+                set_enum_child(
+                    clip.upcast_ref(),
+                    "halignment",
+                    match spec.halign {
+                        crate::titles::HAlign::Left => "left",
+                        crate::titles::HAlign::Center => "center",
+                        crate::titles::HAlign::Right => "right",
+                    },
+                );
                 let valign = if spec.kind == TitleKind::Credits {
                     "top"
                 } else {
@@ -192,7 +232,15 @@ impl Engine {
         Ok(())
     }
 
-    fn place(&self, clip: &ges::Clip, d: &desqueeze::Desqueeze, src_w: u32, src_h: u32, p: &Project, frame: Frame) {
+    fn place(
+        &self,
+        clip: &ges::Clip,
+        d: &desqueeze::Desqueeze,
+        src_w: u32,
+        src_h: u32,
+        p: &Project,
+        frame: Frame,
+    ) {
         if src_w == 0 || src_h == 0 {
             return;
         }
@@ -205,25 +253,32 @@ impl Engine {
         let y = (pl.posy as f64 * f.scale + f.off_y).round() as i32;
         let w = (pl.width as f64 * f.scale).round().max(1.0) as i32;
         let h = (pl.height as f64 * f.scale).round().max(1.0) as i32;
-        let _ = clip.set_child_property("posx", &x.to_value());
-        let _ = clip.set_child_property("posy", &y.to_value());
-        let _ = clip.set_child_property("width", &w.to_value());
-        let _ = clip.set_child_property("height", &h.to_value());
+        let _ = clip.set_child_property("posx", x.to_value());
+        let _ = clip.set_child_property("posy", y.to_value());
+        let _ = clip.set_child_property("width", w.to_value());
+        let _ = clip.set_child_property("height", h.to_value());
     }
 
     fn add_grade(&self, clip: &ges::Clip, c: &Clip) -> Result<(), String> {
         if c.grade.is_neutral() {
             return Ok(());
         }
-        let fx = ges::Effect::new(crate::gstplugin::grade_bin(self.gpu_grade)).map_err(|e| e.to_string())?;
+        let fx = ges::Effect::new(crate::gstplugin::grade_bin(self.gpu_grade))
+            .map_err(|e| e.to_string())?;
         clip.add(&fx).map_err(|e| e.to_string())?;
         let json = serde_json::to_string(&c.grade).unwrap_or_default();
-        ges::prelude::TimelineElementExtManual::set_child_property(&fx, "params", &json.to_value())
+        ges::prelude::TimelineElementExtManual::set_child_property(&fx, "params", json.to_value())
             .map_err(|e| format!("grade effect: {e}"))?;
         Ok(())
     }
 
-    fn animate_title(&self, clip: &ges::Clip, spec: &crate::titles::TitleSpec, dur: f64, h: u32) -> Result<(), String> {
+    fn animate_title(
+        &self,
+        clip: &ges::Clip,
+        spec: &crate::titles::TitleSpec,
+        dur: f64,
+        h: u32,
+    ) -> Result<(), String> {
         let k = spec.keyframes(dur);
         let base_y = if spec.kind == TitleKind::Credits {
             0.0
@@ -238,14 +293,24 @@ impl Engine {
             .find_track_element(None::<&ges::Track>, ges::TitleSource::static_type())
             .ok_or("title has no source")?;
         if k.ypos.len() > 1 || (k.ypos[0].1 - base_y).abs() > 1e-6 {
+            // GES doesn't expose textoverlay's `deltay` as a child property,
+            // so bind the keyframes on the textoverlay element itself.
+            // Times are the title's own time (it starts at 0).
+            let (overlay, _) = ges::prelude::TimelineElementExt::lookup_child(&source, "text")
+                .ok_or("title has no text element")?;
+            let overlay = overlay
+                .downcast::<gst::Element>()
+                .map_err(|_| "title text isn't an element".to_string())?;
             let cs = gst_controller::InterpolationControlSource::new();
             cs.set_mode(gst_controller::InterpolationMode::Linear);
             for (t, y) in &k.ypos {
                 cs.set(ns(*t), (y - base_y) * h as f64);
             }
-            if !source.set_control_source(&cs, "deltay", "direct-absolute") {
-                return Err("title motion couldn't be attached".into());
-            }
+            let binding =
+                gst_controller::DirectControlBinding::new_absolute(&overlay, "deltay", &cs);
+            overlay
+                .add_control_binding(&binding)
+                .map_err(|e| format!("title motion: {e}"))?;
         }
         if !k.alpha.is_empty() {
             let fx = ges::Effect::new("alpha").map_err(|e| e.to_string())?;
@@ -352,7 +417,10 @@ fn configure_encoder(el: &gst::Element, plan: &Plan) {
                 set("speed-preset", "slow");
                 set("key-int-max", gop);
                 if plan.extension == "m2ts" {
-                    set("option-string", "bluray-compat=1:level=4.1:vbv-maxrate=40000:vbv-bufsize=30000:slices=4");
+                    set(
+                        "option-string",
+                        "bluray-compat=1:level=4.1:vbv-maxrate=40000:vbv-bufsize=30000:slices=4",
+                    );
                 }
             }
             ("x264enc", None, Some(q)) => {
@@ -387,19 +455,23 @@ fn configure_encoder(el: &gst::Element, plan: &Plan) {
 }
 
 pub fn encoding_profile(plan: &Plan) -> gst_pbutils::EncodingContainerProfile {
-    let video = gst_pbutils::EncodingVideoProfile::builder(&gst::Caps::from_str(&plan.video_caps).unwrap())
-        .preset_name(&plan.video_factory)
-        .presence(0)
-        .build();
-    let audio = gst_pbutils::EncodingAudioProfile::builder(&gst::Caps::from_str(&plan.audio_caps).unwrap())
-        .preset_name(&plan.audio_factory)
-        .presence(0)
-        .build();
-    gst_pbutils::EncodingContainerProfile::builder(&gst::Caps::from_str(&plan.container_caps).unwrap())
-        .name("phosphor-film")
-        .add_profile(video)
-        .add_profile(audio)
-        .build()
+    let video =
+        gst_pbutils::EncodingVideoProfile::builder(&gst::Caps::from_str(&plan.video_caps).unwrap())
+            .preset_name(&plan.video_factory)
+            .presence(0)
+            .build();
+    let audio =
+        gst_pbutils::EncodingAudioProfile::builder(&gst::Caps::from_str(&plan.audio_caps).unwrap())
+            .preset_name(&plan.audio_factory)
+            .presence(0)
+            .build();
+    gst_pbutils::EncodingContainerProfile::builder(
+        &gst::Caps::from_str(&plan.container_caps).unwrap(),
+    )
+    .name("phosphor-film")
+    .add_profile(video)
+    .add_profile(audio)
+    .build()
 }
 
 use std::str::FromStr;
@@ -414,7 +486,12 @@ pub enum RenderEvent {
 
 /// Build a full-resolution timeline and render it to `out_path`.
 /// Returns the engine (keep it alive until Done/Failed) and the bus to watch.
-pub fn render(p: &Project, plan: &Plan, out_path: &std::path::Path, gpu_grade: bool) -> Result<Engine, String> {
+pub fn render(
+    p: &Project,
+    plan: &Plan,
+    out_path: &std::path::Path,
+    gpu_grade: bool,
+) -> Result<Engine, String> {
     // encodebin only considers encoders with a rank; some good ones (e.g.
     // avenc_aac, avenc_ac3) have none, so rank the chosen pair for this run.
     for f in [&plan.video_factory, &plan.audio_factory] {
@@ -436,13 +513,20 @@ pub fn render(p: &Project, plan: &Plan, out_path: &std::path::Path, gpu_grade: b
         .set_mode(ges::PipelineFlags::RENDER)
         .map_err(|e| format!("couldn't switch to export: {e}"))?;
     let plan2 = plan.clone();
-    eng.pipeline.connect_deep_element_added(move |_, _, el| configure_encoder(el, &plan2));
+    eng.pipeline
+        .connect_deep_element_added(move |_, _, el| configure_encoder(el, &plan2));
     Ok(eng)
 }
 
 /// Run an export to completion on the current thread (used by `--export`
 /// and the tests). The GUI drives `render` from its main loop instead.
-pub fn render_blocking(p: &Project, plan: &Plan, out_path: &std::path::Path, gpu_grade: bool, mut progress: impl FnMut(f64)) -> Result<(), String> {
+pub fn render_blocking(
+    p: &Project,
+    plan: &Plan,
+    out_path: &std::path::Path,
+    gpu_grade: bool,
+    mut progress: impl FnMut(f64),
+) -> Result<(), String> {
     let eng = render(p, plan, out_path, gpu_grade)?;
     eng.pipeline
         .set_state(gst::State::Playing)
@@ -455,7 +539,11 @@ pub fn render_blocking(p: &Project, plan: &Plan, out_path: &std::path::Path, gpu
                 gst::MessageView::Eos(_) => break,
                 gst::MessageView::Error(e) => {
                     eng.stop();
-                    return Err(format!("{} ({})", e.error(), e.debug().map(|d| d.to_string()).unwrap_or_default()));
+                    return Err(format!(
+                        "{} ({})",
+                        e.error(),
+                        e.debug().map(|d| d.to_string()).unwrap_or_default()
+                    ));
                 }
                 _ => {}
             }

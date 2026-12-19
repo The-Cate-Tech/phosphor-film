@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-phosphor-film">
+    <comment>Phosphor Film project</comment>
+    <glob pattern="*.pfilm"/>
+    <icon name="io.github.the_cate_tech.PhosphorFilm"/>
+  </mime-type>
+</mime-info>

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Phosphor Film
+GenericName=Video Editor
+Comment=Beginner-first video editor: cut, sync sound, LUTs, desqueeze, titles, Blu-ray and Jellyfin export
+Exec=phosphor-film %f
+Icon=io.github.the_cate_tech.PhosphorFilm
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+Keywords=video;editor;edit;lumix;vlog;lut;anamorphic;desqueeze;bluray;jellyfin;titles;narration;
+MimeType=application/x-phosphor-film;video/quicktime;video/mp4;
+StartupNotify=true
+SingleMainWindow=true
+StartupWMClass=io.github.the_cate_tech.PhosphorFilm

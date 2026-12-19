@@ -1,0 +1,110 @@
+# Decisions
+
+Every choice that shaped Phosphor Film, with the reason. Numbered so later
+versions can refer back. Newest last. A decision is never deleted: if it's
+reversed, a new entry says so and why.
+
+## 0.1.0 (2026-12-19)
+
+**D1 — Rust + GTK 4 + libadwaita.** Chosen by Dennis over PySide6 (Phosphor,
+Photo, Burn, Doc Doc) and over building on MLT. Matches Phosphor Mic; a video
+editor's hot paths benefit from compiled code; GTK 4 has a GPU-backed
+renderer and a GStreamer sink that hands frames straight to it.
+Floors: GTK 4.14, libadwaita 1.5, GStreamer 1.24 (Ubuntu 24.04 build host;
+Rocky 10.3 has GTK 4.16 / GStreamer 1.26.7).
+
+**D2 — GStreamer Editing Services (GES) as the engine.** GES is the editing
+layer under Pitivi: timeline, layers, trimming, mixing, titles, keyframes and
+rendering, all on GStreamer, so hardware decoders (NVDEC) and encoders
+(NVENC) plug in without code of ours. Alternative was a hand-written
+FFmpeg engine: months of work to reach what GES already does.
+Cost: EL10 doesn't package GES → `scripts/build-ges.sh` (D15).
+
+**D3 — The project file is the truth.** Edits change a plain struct
+(`project.rs`), saved as JSON (`.pfilm`), and the GES timeline is rebuilt
+from it. Every edit is a small pure function (`edit.rs`) shared by the
+mouse, the command bus and the tests. Rebuilds take milliseconds at
+beginner project sizes. Grade sliders debounce the rebuild (180 ms).
+
+**D4 — Ripple by default.** Cutting/deleting/inserting time acts on every
+track so sound never drifts from picture — the commonest beginner mistake.
+"Only this track" exists and leaves a gap.
+
+**D5 — Add-where-dropped, gap only when needed.** Adding a clip to an empty
+stretch of a track just places it. If something's in the way, a gap the
+clip's length opens on all tracks and the clip fills it (Dennis's spec).
+A drop inside a clip snaps to its nearer edge so nothing is split by accident.
+
+**D6 — Pictures and titles stretch from their right edge** with a glowing
+handle and a resize cursor; later material moves along on every track.
+
+**D7 — Up to 4 extra audio tracks + a Narration track.** Camera sound stays
+with its video clip; separate recorders go on Audio 1–4.
+
+**D8 — Clap sync by onset cross-correlation** (docs/AUDIO-SYNC.md). Shows
+confidence and asks before moving a clip when unsure.
+
+**D9 — Grade order: LUT → white balance → brightness → shadows/highlights,**
+on the display-referred (post-LUT) image. Simple and predictable for
+beginners. Pre-LUT (log-space) exposure is on the roadmap.
+
+**D10 — Bake the whole grade into one 3D table.** Every grade step depends
+only on the pixel's colour, so the CPU evaluates the maths once on a 65³
+lattice and the GPU (or CPU fallback) does one trilinear lookup per pixel.
+One implementation of the maths, two ways to run it; tests check
+GPU-vs-CPU agreement within 3/255.
+
+**D11 — GPU grade is a GstGL filter (`phosphorgrade`).** GstGL binds the
+input frame on texture unit 1 when drawing, so our table uses unit 2
+(found by test; using unit 1 silently sampled the frame instead).
+
+**D12 — `.cube` and `.lut`.** `.cube` 1D/3D with domains; `.lut` read as
+cube syntax when present, else Autodesk/Discreet 1D integer tables.
+`.vlt` and `.3dl` are roadmap.
+
+**D13 — Codecs are never bundled** (docs/CODECS.md). Film detects, explains,
+and shows install commands behind an opt-in notice; it never installs.
+
+**D14 — AppImage uses the host's GTK, libadwaita and GStreamer,** bundling
+only GES (used when the host has none). Bundling GStreamer would mean
+bundling or omitting codecs; using the host's keeps codec choice and the
+NVIDIA driver's own libraries with the user. Cost: the host needs GTK 4 and
+GStreamer installed (every target desktop distro has them).
+
+**D15 — `scripts/build-ges.sh` for EL10** builds the GES release matching
+the host's GStreamer exactly, verified against the published SHA-256, into
+/usr/local; Film adds /usr/local's plugin folder itself.
+
+**D16 — Rocky 10 codecs come from EPEL + RPM Fusion:** EPEL's
+`gstreamer1-plugin-libav` with RPM Fusion's `ffmpeg-libs` (RPM Fusion EL10
+has no `gstreamer1-libav`). Verified in a Rocky 10.3 container.
+
+**D17 — Desqueeze by placement, not by a filter.** Each clip is placed on
+the canvas with GES position/size properties; the compositor scales once.
+S35/FF choice drives presets and the automatic Super 35 crop of full-frame
+footage shot with an S35-only lens (docs/DESQUEEZE.md).
+
+**D18 — Titles are clips on the Video track** (cards, not overlays) so
+beginners move and cut them like anything else. Animations are keyframes:
+alpha via an effect, motion via `deltay` bound directly on GES's
+textoverlay (GES doesn't expose it as a child property).
+
+**D19 — Export presets, not settings.** Three goals, four presets
+(docs/EXPORT.md). Encoders configured as they appear in the render
+pipeline, setting only properties that encoder has; chosen encoders are
+ranked for the run because encodebin ignores unranked ones (avenc_aac).
+
+**D20 — Command bus: JSON lines over a 0600 Unix socket, off by default.**
+Every UI change goes through the same functions; `list_commands` gives a
+model the catalogue. No network listener (Phosphor Link reaches it through
+Phosphor, not directly).
+
+**D21 — 8-bit processing pipeline in 0.1.** GES's compositor runs 8-bit
+here; fine for H.264/HEVC delivery, can band on heavy V-Log pushes.
+16-bit processing is roadmap item 0.2 #1.
+
+**D22 — Nothing leaves the machine.** No telemetry, no update checks, no
+accounts, no network code apart from the local socket.
+
+**D23 — Copyright held by Dennis Walter Godowsky personally; GPL-3.0-or-later;
+names/icon as trademarks** (same as the rest of the suite).

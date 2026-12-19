@@ -141,7 +141,12 @@ pub fn parse_cube(text: &str) -> Result<Lut3d, LutError> {
                 dmin = [v[0]; 3];
                 dmax = [v[1]; 3];
             }
-            k if k.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false) => {
+            k if k
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_alphabetic())
+                .unwrap_or(false) =>
+            {
                 // Unknown keyword: ignored, as the format allows.
             }
             _ => {
@@ -151,7 +156,7 @@ pub fn parse_cube(text: &str) -> Result<Lut3d, LutError> {
         }
     }
     if size3 > 0 {
-        if size3 < 2 || size3 > MAX_3D {
+        if !(2..=MAX_3D).contains(&size3) {
             return Err(LutError::TooLarge(size3));
         }
         let expected = size3 * size3 * size3;
@@ -318,7 +323,11 @@ impl Lut3d {
             p[c] = ((rgb[c] - self.domain_min[c]) / span).clamp(0.0, 1.0) * s;
         }
         let i0 = p.map(|v| (v.floor() as usize).min(n - 2));
-        let t = [p[0] - i0[0] as f32, p[1] - i0[1] as f32, p[2] - i0[2] as f32];
+        let t = [
+            p[0] - i0[0] as f32,
+            p[1] - i0[1] as f32,
+            p[2] - i0[2] as f32,
+        ];
         let mut out = [0f32; 3];
         for dz in 0..2 {
             for dy in 0..2 {

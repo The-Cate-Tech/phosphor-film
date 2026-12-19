@@ -45,7 +45,11 @@ pub enum ClipKind {
         src_duration: f64,
     },
     /// A still picture. Its length is whatever the user stretches it to.
-    Image { path: String, src_w: u32, src_h: u32 },
+    Image {
+        path: String,
+        src_w: u32,
+        src_h: u32,
+    },
     /// A title card or credits roll.
     Title(TitleSpec),
 }
@@ -81,10 +85,12 @@ impl Clip {
 
     pub fn name(&self) -> String {
         match &self.kind {
-            ClipKind::Media { path, .. } | ClipKind::Image { path, .. } => std::path::Path::new(path)
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.clone()),
+            ClipKind::Media { path, .. } | ClipKind::Image { path, .. } => {
+                std::path::Path::new(path)
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone())
+            }
             ClipKind::Title(t) => {
                 let first = t.text.lines().next().unwrap_or("").trim();
                 if first.is_empty() {
@@ -135,8 +141,11 @@ impl Track {
     }
 
     pub fn sort(&mut self) {
-        self.clips
-            .sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+        self.clips.sort_by(|a, b| {
+            a.start
+                .partial_cmp(&b.start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
     }
 
     pub fn end(&self) -> f64 {

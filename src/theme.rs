@@ -31,8 +31,9 @@ impl Look {
     }
 }
 
-/// Phosphor MODERN tokens (phosphor/ui/theme.py, `_MODERN`).
-mod modern {
+/// Phosphor MODERN tokens (phosphor/ui/theme.py, `_MODERN`), carried over
+/// from Phosphor Mic unchanged so the suite matches.
+pub mod modern {
     pub const DEFAULT_BG: &str = "#111318"; // window
     pub const DEFAULT_FG: &str = "#e3e6ec";
     pub const PANEL_BG: &str = "#0d0f13"; // header bar
@@ -175,4 +176,34 @@ impl Themer {
         }
         self.base.load_from_string(&base_css(look));
     }
+}
+
+/// Colours for the hand-drawn timeline (cairo wants 0..1 floats).
+pub mod paint {
+    pub type Rgb = (f64, f64, f64);
+    const fn hex(v: u32) -> Rgb {
+        (
+            ((v >> 16) & 0xff) as f64 / 255.0,
+            ((v >> 8) & 0xff) as f64 / 255.0,
+            (v & 0xff) as f64 / 255.0,
+        )
+    }
+    pub const BG: Rgb = hex(0x111318);
+    pub const LANE: Rgb = hex(0x14171d);
+    pub const LANE_ALT: Rgb = hex(0x171a21);
+    pub const EDGE: Rgb = hex(0x262b35);
+    pub const RULER: Rgb = hex(0x0d0f13);
+    pub const TEXT: Rgb = hex(0xe3e6ec);
+    pub const DIM: Rgb = hex(0x737b8a);
+    pub const ACCENT: Rgb = hex(0x8ab4ff);
+    pub const SELECT: Rgb = hex(0x24314a);
+    pub const GREEN: Rgb = hex(0x4ade80);
+    pub const PHOSPHOR: Rgb = hex(0x33ff8a);
+    pub const AMBER: Rgb = hex(0xf2b25c);
+    pub const RED: Rgb = hex(0xf26b6b);
+    pub const VIDEO: Rgb = hex(0x1f2b42);
+    pub const IMAGE: Rgb = hex(0x3a2f1c);
+    pub const TITLE: Rgb = hex(0x173a27);
+    pub const AUDIO: Rgb = hex(0x16323a);
+    pub const NARRATION: Rgb = hex(0x3a1c24);
 }

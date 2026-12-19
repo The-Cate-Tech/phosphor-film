@@ -1,0 +1,93 @@
+# Flatpak manifest for Phosphor Film.
+#
+# Build and install (needs flatpak-builder and the Flathub remote):
+#   flatpak install --user flathub org.gnome.Sdk//50 org.gnome.Platform//50 \
+#       org.freedesktop.Sdk.Extension.rust-stable//25.08
+#   flatpak-builder --user --install --force-clean flatpak-build \
+#       build-aux/flatpak/io.github.the_cate_tech.PhosphorFilm.yml
+#   flatpak run io.github.the_cate_tech.PhosphorFilm
+#
+# Single-file bundle for GitHub releases:
+#   flatpak-builder --repo=repo --force-clean flatpak-build build-aux/flatpak/io.github.the_cate_tech.PhosphorFilm.yml
+#   flatpak build-bundle repo phosphor-film.flatpak io.github.the_cate_tech.PhosphorFilm
+#
+# Codecs: the GNOME runtime has free codecs only. H.264/HEVC/AAC come from
+# org.freedesktop.Platform.codecs-extra, which Flatpak installs alongside
+# the runtime, and NVIDIA decode/encode from the matching
+# org.freedesktop.Platform.GL.nvidia-* extension (installed automatically
+# when the host has the NVIDIA driver). Phosphor Film bundles neither.
+#
+# Build-time network (--share=network) lets cargo fetch crates. Flathub
+# forbids that; generate cargo-sources.json before submitting (docs/BUILDING.md).
+
+id: io.github.the_cate_tech.PhosphorFilm
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: phosphor-film
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Sound out, and the microphone for narration.
+  - --socket=pulseaudio
+  - --filesystem=xdg-run/pipewire-0
+  # Camera files, LUTs and exports live in the user's own folders.
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  # The local Phosphor command socket ($XDG_RUNTIME_DIR/phosphor-film.sock).
+  - --filesystem=xdg-run/phosphor-film.sock
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/phosphor-film/cargo
+    CARGO_TERM_COLOR: never
+
+modules:
+  # GStreamer Editing Services: not in the GNOME runtime. Pinned to the
+  # GStreamer series the runtime ships (1.26).
+  - name: gst-editing-services
+    buildsystem: meson
+    config-opts:
+      - -Dtests=disabled
+      - -Dexamples=disabled
+      - -Dpython=disabled
+      - -Dvalidate=disabled
+      - -Dintrospection=disabled
+      - -Ddoc=disabled
+      - -Dtools=disabled
+      - -Dbash-completion=disabled
+    sources:
+      - type: archive
+        url: https://gstreamer.freedesktop.org/src/gst-editing-services/gst-editing-services-1.26.11.tar.xz
+        sha256: a36e87900b44ac1608612f2d616fc032f9d7d920327c4d231affb6fe9349714d
+
+  - name: phosphor-film
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release --locked
+      - install -Dm755 target/release/phosphor-film -t /app/bin/
+      - install -Dm644 data/io.github.the_cate_tech.PhosphorFilm.desktop -t /app/share/applications/
+      - install -Dm644 data/io.github.the_cate_tech.PhosphorFilm.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 data/io.github.the_cate_tech.PhosphorFilm.mime.xml /app/share/mime/packages/io.github.the_cate_tech.PhosphorFilm.xml
+      - install -Dm644 data/icons/hicolor/scalable/apps/io.github.the_cate_tech.PhosphorFilm.svg -t /app/share/icons/hicolor/scalable/apps/
+      - for z in 16 32 48 64 128 256 512; do install -Dm644 data/icons/hicolor/${z}x${z}/apps/io.github.the_cate_tech.PhosphorFilm.png -t /app/share/icons/hicolor/${z}x${z}/apps/; done
+      - install -Dm644 LICENSE THIRD-PARTY.md TRADEMARKS.md -t /app/share/licenses/io.github.the_cate_tech.PhosphorFilm/
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - flatpak-build
+          - .flatpak-builder
+          - repo
+          - dist
