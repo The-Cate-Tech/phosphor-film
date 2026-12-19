@@ -37,6 +37,8 @@ echo "== $(. /etc/os-release; echo $PRETTY_NAME)"
 echo "== GStreamer $(gst-launch-1.0 --version | sed -n 2p)"
 /w/phosphor-film --version
 /w/phosphor-film --selftest
+echo "== gst-inspect avdec_h264: $(gst-inspect-1.0 avdec_h264 2>&1 | grep -m1 -E "Long-name|No such|not found|blacklist" )"
+gst-inspect-1.0 -b 2>/dev/null | head -5
 /w/phosphor-film --check-codecs | head -40
 /w/libtest --test-threads=1 -q 2>&1 | tail -3
 /w/enginetest --test-threads=1 2>&1 | grep -E "^test |test result|SKIPPED|panicked" -A1
@@ -59,7 +61,7 @@ dnf -y -q --setopt=strict=0 install gtk4 libadwaita gstreamer1 gstreamer1-plugin
   weston mesa-dri-drivers which findutils >/dev/null
 # Patented-format codecs the way docs/CODECS.md tells users to add them:
 dnf -y install https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-10.noarch.rpm >/tmp/rpmfusion.log 2>&1 || tail -3 /tmp/rpmfusion.log
-dnf -y install ffmpeg-libs >/tmp/codecs.log 2>&1
+dnf -y install --allowerasing ffmpeg-libs >/tmp/codecs.log 2>&1
 dnf -y install gstreamer1-plugin-libav gstreamer1-plugins-ugly >>/tmp/codecs.log 2>&1 && echo "Codecs: RPM Fusion ffmpeg-libs + EPEL libav + ugly installed"
 dnf -y install gstreamer1-plugins-bad-freeworld >>/tmp/codecs.log 2>&1 && echo "Codecs: bad-freeworld installed" || echo "Codecs: bad-freeworld FAILED to install"
 GES_TEST=1 bash /w/build-ges.sh >/tmp/ges.log 2>&1 && echo "GES built from source: OK" || { echo "GES build FAILED"; tail -30 /tmp/ges.log; }'
@@ -82,5 +84,5 @@ for t in "${targets[@]}"; do
     -v "$PWD/$bin:/w/phosphor-film:ro" -v "$PWD/$libtest:/w/libtest:ro" -v "$PWD/$enginetest:/w/enginetest:ro" \
     -v "$PWD/scripts/build-ges.sh:/w/build-ges.sh:ro" \
     "${image[$t]}" bash -c "$common ${setup[$t]}; $run_tests" > "$out/$t.log" 2>&1
-  grep -E "^Codecs|^==|result|SKIPPED|GUI:|GES|FAILED|works|not available|^test " "$out/$t.log"
+  grep -E "^Codecs|^==|Blacklisted|libav|result|SKIPPED|GUI:|GES|FAILED|works|not available|^test " "$out/$t.log"
 done

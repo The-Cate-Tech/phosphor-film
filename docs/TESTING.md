@@ -7,10 +7,25 @@
 | Unit (`cargo test --lib`) | LUT parsing/lookup, grade maths and bake, desqueeze geometry, clap sync (synthetic), edits (ripple, paste, stretch, gap), export maths, commands + socket (0600), codec/distro detection, titles, GPU-vs-CPU grade | 61 |
 | End to end (`tests/engine.rs`) | Builds camera-like MOVs (H.264 + 24-bit LPCM with a clap) and a WAV: probe → clap sync within 10 ms → edits → LUT grade → picture → title + credits → save/load → export → probe output. Anamorphic 1.33× export shape. Animated titles render. | 3 |
 
-### Distro runs (release binary in clean containers, distro libraries)
-See the table in the 0.1.0 release notes / CHANGELOG for the latest results.
-Rocky 10.3 also builds GES from source with `scripts/build-ges.sh` and installs
-codecs exactly as docs/CODECS.md tells users to.
+### Distro runs, 2026-12-19 (`scripts/test-distros.sh`)
+Release binary in clean containers using each distro's own GTK, GStreamer
+and GES; codecs installed exactly as docs/CODECS.md tells users to.
+
+| Distro | GStreamer | GES | Unit | End to end (real H.264) | GUI starts |
+|---|---|---|---|---|---|
+| Rocky Linux 10.3 | 1.26.7 | built by `scripts/build-ges.sh` | 61/61 | 3/3 | yes (Weston, Wayland) |
+| Fedora 43 | 1.26.11 | distro | 61/61 | 3/3 | yes (Xvfb) |
+| Arch | 1.28.10 | distro | 61/61 | 3/3 | yes (Xvfb) |
+| Debian 13 | 1.26.2 | distro | 61/61 | 3/3 | yes (Xvfb) |
+
+AppImage on stock Rocky 10.3 (no codecs, no GES): starts, uses its bundled
+GES against GStreamer 1.26.7, window opens under Wayland.
+GPU grade vs CPU grade agreement (within 3/255) tested on Mesa (llvmpipe).
+
+Found and fixed by these runs: Debian's `gtkwaylandsink` crashing when
+auto-picked without a display (now de-ranked); Rocky needing
+`--allowerasing` for `ffmpeg-libs` (D16); Fedora containers ship a
+non-working `noopenh264` stub (use RPM Fusion).
 
 ### Not covered by automation yet
 Real NVIDIA GPU (NVDEC/NVENC, GL grade on hardware), real S5II files,

@@ -6,9 +6,10 @@ A beginner-first video editor for Linux, from the Phosphor suite (Cate-Tech).
 Bare bones on purpose: easy steps, real camera files, GPU preview, and
 nothing ever leaves your machine. First target camera: **Lumix S5II / S5IIX**.
 
-> Status: **0.1.0, first public build.** Tested headless on Rocky Linux 10.3,
-> Fedora 43, Arch and Debian 13 (see [docs/TESTING.md](docs/TESTING.md)).
-> Not yet tested on a real NVIDIA desktop session; that's the next step.
+> Status: **0.1.0, first public build.** All tests pass on Rocky Linux 10.3,
+> Fedora 43, Arch and Debian 13 in clean containers (see
+> [docs/TESTING.md](docs/TESTING.md)). Not yet run on a real NVIDIA
+> desktop session; that's the next step.
 
 ## What it does
 
