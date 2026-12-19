@@ -73,6 +73,14 @@ pub fn add_local_plugin_paths() {
 }
 
 pub fn register() -> Result<(), glib::BoolError> {
+    // Film draws through its own GTK 4 paintable sink. Keep GStreamer's
+    // GTK 3 / Wayland window sinks out of auto-selection: picked without a
+    // display (exports, tests) gtkwaylandsink crashes (seen on Debian 13).
+    for name in ["gtkwaylandsink", "gtksink", "gtkglsink", "waylandsink"] {
+        if let Some(f) = gst::ElementFactory::find(name) {
+            f.set_rank(gst::Rank::NONE);
+        }
+    }
     gst::Element::register(
         None,
         "phosphorgrade",

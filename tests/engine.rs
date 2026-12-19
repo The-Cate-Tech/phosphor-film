@@ -92,13 +92,24 @@ fn camera_clip(dir: &Path, name: &str, secs: u32, w: u32, h: u32, clap_s: f64) -
     launch(&format!(
         "qtmux name=m ! filesink location={o} \
          videotestsrc num-buffers={frames} pattern=smpte ! video/x-raw,width={w},height={h},framerate=24/1 ! \
-         x264enc speed-preset=ultrafast key-int-max=24 ! h264parse ! m. \
+         {enc} ! h264parse ! m. \
          filesrc location={wav} ! wavparse ! audioconvert ! audio/x-raw,format=S24LE ! m.",
         o = out.display(),
         frames = secs * 24,
         wav = wav.display(),
+        enc = h264_encoder(),
     ));
     out
+}
+
+fn h264_encoder() -> &'static str {
+    if gst::ElementFactory::find("x264enc").is_some() {
+        "x264enc speed-preset=ultrafast key-int-max=24"
+    } else if gst::ElementFactory::find("openh264enc").is_some() {
+        "videoconvert ! openh264enc"
+    } else {
+        "nvh264enc"
+    }
 }
 
 fn wav_recorder(dir: &Path, secs: u32, clap_s: f64) -> PathBuf {

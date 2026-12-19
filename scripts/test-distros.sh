@@ -65,7 +65,11 @@ dnf -y install gstreamer1-plugins-bad-freeworld >>/tmp/codecs.log 2>&1 && echo "
 GES_TEST=1 bash /w/build-ges.sh >/tmp/ges.log 2>&1 && echo "GES built from source: OK" || { echo "GES build FAILED"; tail -30 /tmp/ges.log; }'
 image[fedora]=fedora:43
 setup[fedora]='dnf -y -q install --skip-unavailable gtk4 libadwaita gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
-  gstreamer1-plugin-openh264 gstreamer1-editing-services gst-editing-services xorg-x11-server-Xvfb mesa-dri-drivers which findutils >/dev/null'
+  gst-editing-services libglvnd-gles xorg-x11-server-Xvfb mesa-dri-drivers which findutils >/dev/null
+# Codecs the way docs/CODECS.md says (Fedora ships a non-working openh264 stub in containers):
+dnf -y install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm >/tmp/codecs.log 2>&1
+dnf -y swap ffmpeg-free ffmpeg --allowerasing >>/tmp/codecs.log 2>&1
+dnf -y install gstreamer1-plugin-libav gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly >>/tmp/codecs.log 2>&1 && echo "Codecs: RPM Fusion installed" || { echo "Codecs: RPM Fusion FAILED"; tail -3 /tmp/codecs.log; }'
 image[arch]=archlinux:latest
 setup[arch]='pacman -Syu --noconfirm --needed gtk4 libadwaita gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-editing-services xorg-server-xvfb mesa which >/dev/null'
 image[debian]=debian:trixie
