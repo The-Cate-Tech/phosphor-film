@@ -54,12 +54,15 @@ proprietary driver; the GStreamer plugin talking to it is free software.
 sudo dnf install -y epel-release
 sudo dnf config-manager --set-enabled crb
 sudo dnf install -y https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm
-sudo dnf install -y ffmpeg-libs
+sudo dnf install -y --allowerasing ffmpeg-libs
 sudo dnf install -y gstreamer1-plugin-libav gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly
 ```
 RPM Fusion EL10 has no `gstreamer1-libav`; the plugin is EPEL's
-`gstreamer1-plugin-libav`, and installing RPM Fusion's `ffmpeg-libs` first
-gives it full H.264/HEVC decoding.
+`gstreamer1-plugin-libav`. It decodes H.264/HEVC/ProRes only with RPM
+Fusion's full `ffmpeg-libs`. A Rocky desktop with GTK/GStreamer already has
+EPEL's cut-down `libavcodec-free`, which blocks a plain install, hence
+`--allowerasing` (it swaps `-free` for the full libraries). Without it the
+plugin installs but `avdec_h264` never appears.
 
 **Fedora:**
 ```

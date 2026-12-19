@@ -76,8 +76,10 @@ the host's GStreamer exactly, verified against the published SHA-256, into
 /usr/local; Film adds /usr/local's plugin folder itself.
 
 **D16 — Rocky 10 codecs come from EPEL + RPM Fusion:** EPEL's
-`gstreamer1-plugin-libav` with RPM Fusion's `ffmpeg-libs` (RPM Fusion EL10
-has no `gstreamer1-libav`). Verified in a Rocky 10.3 container.
+`gstreamer1-plugin-libav` with RPM Fusion's `ffmpeg-libs`, installed with
+`--allowerasing` because a desktop already has EPEL's `libavcodec-free`
+(no H.264) and a plain install fails. RPM Fusion EL10 has no
+`gstreamer1-libav`. Verified in a Rocky 10.3 container.
 
 **D17 — Desqueeze by placement, not by a filter.** Each clip is placed on
 the canvas with GES position/size properties; the compositor scales once.

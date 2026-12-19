@@ -199,7 +199,7 @@ pub fn install_commands(d: Distro) -> Vec<String> {
             "sudo dnf install -y epel-release".into(),
             "sudo dnf config-manager --set-enabled crb".into(),
             "sudo dnf install -y https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm".into(),
-            "sudo dnf install -y ffmpeg-libs".into(),
+            "sudo dnf install -y --allowerasing ffmpeg-libs".into(),
             "sudo dnf install -y gstreamer1-plugin-libav gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly".into(),
         ],
         Distro::Fedora => vec![
