@@ -101,6 +101,13 @@ pub enum Command {
         #[serde(default)]
         crop_to_aspect: Option<f64>,
     },
+    DesqueezeAll {
+        factor: f64,
+        #[serde(default)]
+        lens_coverage: Option<crate::desqueeze::Coverage>,
+        #[serde(default)]
+        footage_area: Option<crate::desqueeze::Coverage>,
+    },
     SyncAudio {
         reference: u64,
         other: u64,
@@ -137,6 +144,9 @@ pub enum Command {
     Export {
         path: String,
         preset: Preset,
+        /// Anamorphic: store squeezed pixels with an aspect flag.
+        #[serde(default)]
+        keep_pixels: bool,
     },
     Save {
         path: String,
@@ -241,6 +251,11 @@ pub fn catalogue() -> Vec<(&'static str, &'static str, &'static str)> {
             r#"{"cmd":"lut","id":2,"path":"/home/me/LUTs/VLog_to_V709.cube","strength":1.0}"#,
         ),
         (
+            "desqueeze_all",
+            "Same anamorphic desqueeze on every video clip, and make it the project lens.",
+            r#"{"cmd":"desqueeze_all","factor":1.33,"lens_coverage":"FullFrame","footage_area":"FullFrame"}"#,
+        ),
+        (
             "desqueeze",
             "Anamorphic desqueeze for a clip.",
             r#"{"cmd":"desqueeze","id":2,"factor":1.33,"lens_coverage":"Super35","footage_area":"Super35","crop_to_aspect":2.39}"#,
@@ -268,7 +283,7 @@ pub fn catalogue() -> Vec<(&'static str, &'static str, &'static str)> {
         (
             "export",
             "Export with a preset.",
-            r#"{"cmd":"export","path":"/home/me/Videos/film.mkv","preset":{"preset":"jellyfin","hevc":true}}"#,
+            r#"{"cmd":"export","path":"/home/me/Videos/film.mkv","preset":{"preset":"jellyfin","hevc":true},"keep_pixels":false}"#,
         ),
         (
             "save",

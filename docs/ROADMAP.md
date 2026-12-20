@@ -12,12 +12,20 @@ highlights · anamorphic desqueeze (FF/S35, any factor, My lenses) · pictures
 with stretch · titles and credits with animations · narration recording ·
 Blu-ray and Jellyfin export · Phosphor command socket.
 
+## 0.1.1 — anamorphic, seamless (this release)
+Film follows the first clip's desqueezed shape · project lens · lens question
+on import · use on all clips like this · lens tag in files · As recorded
+A/B · frame lines · keep-recorded-pixels export · capture card recording with
+live desqueeze · fix: export encoder settings now applied.
+
 ## 0.2 — trust the picture
 1. **16-bit processing** end to end (V-Log grades without banding), 10-bit HEVC export from a 10-bit pipeline.
 2. **Proxies**: use the S5II's own proxy files automatically; make proxies for 6K ALL-I 4:2:2 (which no NVIDIA card before RTX 50 decodes in hardware).
 3. **Split 4-channel XLR audio** onto separate tracks.
 4. Trim handles on every clip (drag either edge), slip, and moving clips by dragging.
-5. Pre-LUT exposure and white balance (log-space) as an "Advanced" switch.
+5. Read the S5II's own anamorphic metadata, if it writes any (being checked with exiftool on real clips).
+6. Capture: multiple cards at once, timecode, and a "record and edit" mode that grows the clip on the timeline while recording.
+7. Pre-LUT exposure and white balance (log-space) as an "Advanced" switch.
 6. Real-machine test pass on Petra (RTX 4070 Ti Super), Layla's box (2× RTX 4060) and the travel laptop.
 
 ## 0.3 — colour, step two

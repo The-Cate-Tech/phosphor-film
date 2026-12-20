@@ -3,7 +3,9 @@
 //! Phosphor Film. The GUI lives in `ui`; everything else is usable (and
 //! tested) without a window.
 
+pub mod anamorphic;
 pub mod audiosync;
+pub mod capture;
 pub mod codecs;
 pub mod commands;
 pub mod desqueeze;

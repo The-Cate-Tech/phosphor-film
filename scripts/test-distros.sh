@@ -15,6 +15,7 @@ out=dist/distro-tests; mkdir -p "$out"
 bin=target/release/phosphor-film
 libtest=$(ls -t target/release/deps/phosphor_film-* | grep -v '\.d$' | while read f; do "$f" --list 2>/dev/null | grep -q "lut::tests" && echo "$f" && break; done)
 enginetest=$(ls -t target/release/deps/engine-* | grep -v '\.d$' | head -1)
+capturetest=$(ls -t target/release/deps/capture-* | grep -v '\.d$' | head -1)
 [ -x "$bin" ] && [ -n "$libtest" ] && [ -n "$enginetest" ] || { echo "build first: cargo build --release && cargo test --release --no-run"; exit 1; }
 
 # Optional proxy CA (for sandboxed build machines); harmless elsewhere.
@@ -42,6 +43,7 @@ gst-inspect-1.0 -b 2>/dev/null | head -5
 /w/phosphor-film --check-codecs | head -40
 /w/libtest --test-threads=1 -q 2>&1 | tail -3
 /w/enginetest --test-threads=1 2>&1 | grep -E "^test |test result|SKIPPED|panicked" -A1
+/w/capturetest --test-threads=1 2>&1 | grep -E "^test |test result|SKIPPED|panicked" -A1
 echo "== GUI smoke test (Xvfb): window must stay up 8 s"
 if command -v Xvfb >/dev/null; then
   Xvfb :77 -screen 0 1600x1000x24 >/dev/null 2>&1 & sleep 2; export DISPLAY=:77
@@ -81,7 +83,7 @@ targets=("$@"); [ ${#targets[@]} -eq 0 ] && targets=(rocky fedora arch debian)
 for t in "${targets[@]}"; do
   echo "### $t"
   "$eng" run --rm --network host "${ca_args[@]}" "${proxy_env[@]}" \
-    -v "$PWD/$bin:/w/phosphor-film:ro" -v "$PWD/$libtest:/w/libtest:ro" -v "$PWD/$enginetest:/w/enginetest:ro" \
+    -v "$PWD/$bin:/w/phosphor-film:ro" -v "$PWD/$libtest:/w/libtest:ro" -v "$PWD/$enginetest:/w/enginetest:ro" -v "$PWD/$capturetest:/w/capturetest:ro" \
     -v "$PWD/scripts/build-ges.sh:/w/build-ges.sh:ro" \
     "${image[$t]}" bash -c "$common ${setup[$t]}; $run_tests" > "$out/$t.log" 2>&1
   grep -E "^Codecs|^==|Blacklisted|libav|result|SKIPPED|GUI:|GES|FAILED|works|not available|^test " "$out/$t.log"

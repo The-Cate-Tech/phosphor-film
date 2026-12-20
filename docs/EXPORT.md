@@ -22,6 +22,22 @@ Settings are applied as each encoder appears, only where it has that
 property: NVENC VBR + `preset=hq`, 48-frame GOP; x264 with
 `bluray-compat=1` and `vbv-maxrate=40000` for the Blu-ray preset.
 
+## Keep recorded pixels (anamorphic, 0.1.1)
+When every video clip shares one sideways squeeze, the Export window offers
+**Keep recorded pixels**: frames are stored at their squeezed width with a
+pixel-aspect flag, instead of being stretched. Example: 3840×2160 at 1.33x
+is stored as 3840×2160 with sample aspect 133:100; players show 5106×2160.
+- No resample: sharper, and smaller files.
+- The encoder width limit applies to the stored width (no downscale of a
+  5106-wide film to 4096 for H.264).
+- Flag written twice: in the Matroska display size and, for x264/x265, in
+  the bitstream (VUI sample aspect ratio). Jellyfin, mpv, VLC and ffmpeg
+  honour it. NVENC files carry the container flag.
+- Not for *Blu-ray player ready* (the disc format requires 1920×1080 square pixels).
+
+Tested: a 1.33x clip exported this way keeps its exact pixels (colour-bar
+widths match the source) and reports 851:640 sample aspect.
+
 ## Letterboxing
 The Blu-ray player preset is always 1920×1080 (the format requires it).
 A 2.39:1 film is fitted inside with black bars.

@@ -93,6 +93,9 @@ pub struct Plan {
     pub estimated_bytes: Option<f64>,
     pub uses_gpu: bool,
     pub notes: Vec<String>,
+    /// Some(f): frames are stored squeezed (width / f) with a pixel aspect
+    /// ratio of f, and players stretch them on playback.
+    pub pixel_aspect: Option<f64>,
 }
 
 pub const H264_FACTORIES: &[&str] = &[
@@ -184,6 +187,7 @@ pub fn plan(
                 extension: "m2ts",
                 estimated_bytes: Some((kbps + audio) as f64 * 1000.0 / 8.0 * duration_s * 1.015),
                 notes,
+                pixel_aspect: None,
             })
         }
         Preset::BluRayArchive { disc } => {
@@ -234,6 +238,7 @@ pub fn plan(
                 extension: "mkv",
                 estimated_bytes: Some((kbps + audio) as f64 * 1000.0 / 8.0 * duration_s * 1.015),
                 notes,
+                pixel_aspect: None,
             })
         }
         Preset::Jellyfin { hevc } => {
@@ -275,9 +280,49 @@ pub fn plan(
                 extension: "mkv",
                 estimated_bytes: None,
                 notes,
+                pixel_aspect: None,
             })
         }
     }
+}
+
+/// "Keep recorded pixels": store an anamorphic film at its squeezed width
+/// with a pixel-aspect flag instead of resizing it. No resampling, smaller
+/// files, and the encoder's width limit applies to the squeezed width.
+/// Jellyfin, mpv and VLC honour the flag. Not for Blu-ray player discs,
+/// which must be 1920x1080 square-pixel.
+pub fn keep_recorded_pixels(
+    mut plan: Plan,
+    canvas_w: u32,
+    canvas_h: u32,
+    factor: f64,
+) -> Result<Plan, String> {
+    if plan.extension == "m2ts" {
+        return Err(
+            "Blu-ray player discs must be 1920x1080; keep-pixels is for archive and Jellyfin files"
+                .into(),
+        );
+    }
+    if factor <= 1.0 {
+        return Err("only for anamorphic footage".into());
+    }
+    // Nearest even width (encoders need even sizes): 5106 / 1.33 -> 3840.
+    let stored_w = ((canvas_w as f64 / factor / 2.0).round() * 2.0) as u32;
+    let mut notes: Vec<String> = plan
+        .notes
+        .into_iter()
+        .filter(|n| !n.starts_with("Scaled from"))
+        .collect();
+    let (w, h) = limit_for(plan.codec, stored_w.max(2), canvas_h, &mut notes);
+    notes.push(format!(
+        "Stored at {w}x{h} with a {factor:.2}x pixel-aspect flag: players show it {}x{h}.",
+        (w as f64 * factor).round() as u32
+    ));
+    plan.width = w;
+    plan.height = h;
+    plan.notes = notes;
+    plan.pixel_aspect = Some(factor);
+    Ok(plan)
 }
 
 fn video_caps(c: Codec) -> String {
@@ -385,6 +430,31 @@ mod tests {
         assert_eq!(p.constant_quality, Some(22));
         assert_eq!(p.audio_factory, "opusenc");
         assert!(p.width <= 8192);
+    }
+
+    #[test]
+    fn keep_pixels_stores_squeezed_width() {
+        let p = plan(
+            Preset::Jellyfin { hevc: false },
+            60.0,
+            5106,
+            2160,
+            &avail(&["x264enc", "opusenc"]),
+        )
+        .unwrap();
+        assert_eq!(p.width, 4096);
+        let k = keep_recorded_pixels(p, 5106, 2160, 1.33).unwrap();
+        assert_eq!((k.width, k.height), (3840, 2160));
+        assert_eq!(k.pixel_aspect, Some(1.33));
+        let b = plan(
+            Preset::BluRayPlayer { disc: Disc::Bd50 },
+            60.0,
+            5106,
+            2160,
+            &avail(&["x264enc", "avenc_ac3"]),
+        )
+        .unwrap();
+        assert!(keep_recorded_pixels(b, 5106, 2160, 1.33).is_err());
     }
 
     #[test]

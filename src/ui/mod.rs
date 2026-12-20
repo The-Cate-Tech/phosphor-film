@@ -10,6 +10,7 @@
 //! Every change to the project goes through `App::edit` (undo + rebuild) or
 //! `App::run_command` (the same path the Phosphor socket uses).
 
+pub mod capture_window;
 pub mod dialogs;
 pub mod inspector;
 pub mod timeline_view;
@@ -82,6 +83,10 @@ pub struct State {
     pub waveform_pending: std::collections::HashSet<String>,
     pub last_live_edit: Option<(String, Instant)>,
     pub hover: Option<(f64, f64)>,
+    /// Viewer A/B: show footage as recorded (squeezed).
+    pub squeezed_view: bool,
+    /// Frame lines drawn over the viewer (width/height), if any.
+    pub guide: Option<f64>,
 }
 
 pub struct Widgets {
@@ -97,6 +102,7 @@ pub struct Widgets {
     pub meter: gtk::LevelBar,
     pub inspector: gtk::Box,
     pub one_track: gtk::ToggleButton,
+    pub guides: gtk::DrawingArea,
 }
 
 pub struct App {
@@ -158,6 +164,8 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
             waveform_pending: Default::default(),
             last_live_edit: None,
             hover: None,
+            squeezed_view: false,
+            guide: None,
         }),
         engine: RefCell::new(engine),
         w: Default::default(),
@@ -227,8 +235,48 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     picture.set_hexpand(true);
     picture.set_vexpand(true);
     picture.add_css_class("phosphor-viewer");
+    // Frame lines drawn over the picture (doesn't take clicks).
+    let guides = gtk::DrawingArea::new();
+    guides.set_can_target(false);
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&picture));
+    overlay.add_overlay(&guides);
+    overlay.set_vexpand(true);
+    let squeezed_b = gtk::ToggleButton::with_label("As recorded");
+    squeezed_b.set_tooltip_text(Some(
+        "Show the footage squeezed, the way the camera recorded it. Off = desqueezed (what you'll export).",
+    ));
+    let mut guide_items: Vec<&str> = vec!["No frame lines"];
+    let guide_values: Vec<Option<f64>> = std::iter::once(None)
+        .chain(
+            crate::desqueeze::DELIVERY_ASPECTS
+                .iter()
+                .map(|(_, a)| Some(*a)),
+        )
+        .chain(std::iter::once(Some(4.0 / 3.0)))
+        .collect();
+    guide_items.extend(crate::desqueeze::DELIVERY_ASPECTS.iter().map(|(n, _)| *n));
+    guide_items.push("4:3");
+    let guide_dd = gtk::DropDown::from_strings(&guide_items);
+    guide_dd.set_tooltip_text(Some("Frame lines: see where a delivery crop would fall"));
+    let viewer_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    viewer_bar.set_margin_start(8);
+    viewer_bar.set_margin_end(8);
+    viewer_bar.set_margin_top(4);
+    viewer_bar.set_margin_bottom(4);
+    let vb_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    vb_spacer.set_hexpand(true);
+    let capture_b = gtk::Button::with_label("Record from capture card");
+    capture_b.set_tooltip_text(Some(
+        "Record video and sound from an HDMI capture card, desqueezed live",
+    ));
+    viewer_bar.append(&squeezed_b);
+    viewer_bar.append(&guide_dd);
+    viewer_bar.append(&vb_spacer);
+    viewer_bar.append(&capture_b);
     let viewer_frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    viewer_frame.append(&picture);
+    viewer_frame.append(&overlay);
+    viewer_frame.append(&viewer_bar);
     let inspector = gtk::Box::new(gtk::Orientation::Vertical, 12);
     inspector.set_margin_top(12);
     inspector.set_margin_bottom(12);
@@ -346,9 +394,26 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         meter,
         inspector,
         one_track: one_track.clone(),
+        guides: guides.clone(),
     });
 
     setup_sink(&app);
+    {
+        let a = app.clone();
+        guides.set_draw_func(move |area, cr, w, h| draw_guides(&a, area, cr, w as f64, h as f64));
+        let a = app.clone();
+        squeezed_b.connect_toggled(move |b| {
+            a.state.borrow_mut().squeezed_view = b.is_active();
+            a.rebuild_now();
+        });
+        let a = app.clone();
+        guide_dd.connect_selected_notify(move |d| {
+            a.state.borrow_mut().guide = guide_values.get(d.selected() as usize).copied().flatten();
+            a.w().guides.queue_draw();
+        });
+        let a = app.clone();
+        capture_b.connect_clicked(move |_| capture_window::open(&a));
+    }
     timeline_view::attach(&app);
     install_actions(&app, gapp);
 
@@ -451,6 +516,57 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         }
         app.state.borrow_mut().settings.seen_codec_notice = true;
     }
+}
+
+/// Frame lines over the viewer: where a delivery crop would fall inside
+/// the picture currently shown (squeezed or desqueezed).
+fn draw_guides(app: &Rc<App>, _area: &gtk::DrawingArea, cr: &gtk::cairo::Context, w: f64, h: f64) {
+    let (guide, view_aspect) = {
+        let s = app.state.borrow();
+        let p = if s.squeezed_view {
+            crate::anamorphic::squeezed_view(&s.project)
+        } else {
+            s.project.clone()
+        };
+        (
+            s.guide,
+            p.canvas.width as f64 / p.canvas.height.max(1) as f64,
+        )
+    };
+    let Some(g) = guide else { return };
+    // The picture is drawn "contain": find its rectangle.
+    let (pw, ph) = if w / h > view_aspect {
+        (h * view_aspect, h)
+    } else {
+        (w, w / view_aspect)
+    };
+    let (px, py) = ((w - pw) / 2.0, (h - ph) / 2.0);
+    let (gw, gh) = if g > view_aspect {
+        (pw, pw / g)
+    } else {
+        (ph * g, ph)
+    };
+    let (gx, gy) = (px + (pw - gw) / 2.0, py + (ph - gh) / 2.0);
+    let p = crate::theme::paint::PHOSPHOR;
+    // Dim what falls outside the frame, then draw the lines.
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.45);
+    cr.rectangle(px, py, pw, gy - py);
+    cr.rectangle(px, gy + gh, pw, py + ph - gy - gh);
+    cr.rectangle(px, gy, gx - px, gh);
+    cr.rectangle(gx + gw, gy, px + pw - gx - gw, gh);
+    let _ = cr.fill();
+    cr.set_source_rgba(p.0, p.1, p.2, 0.9);
+    cr.set_line_width(1.5);
+    cr.rectangle(gx + 0.75, gy + 0.75, gw - 1.5, gh - 1.5);
+    let _ = cr.stroke();
+    cr.select_font_face(
+        "Inter",
+        gtk::cairo::FontSlant::Normal,
+        gtk::cairo::FontWeight::Bold,
+    );
+    cr.set_font_size(12.0);
+    cr.move_to(gx + 8.0, gy + 18.0);
+    let _ = cr.show_text(&format!("{g:.2}:1"));
 }
 
 /// GPU video sink: gtk4paintablesink (inside glsinkbin when GTK has GL).
@@ -580,8 +696,20 @@ impl App {
             s.last_live_edit = None;
             f(&mut s.project)
         };
+        self.follow_canvas();
         self.after_edit();
         r
+    }
+
+    /// Keep the film's shape on the first clip (after desqueeze) and say so.
+    fn follow_canvas(self: &Rc<Self>) {
+        let changed = crate::anamorphic::follow_canvas(&mut self.state.borrow_mut().project);
+        if let Some((w, h)) = changed {
+            self.toast(&format!(
+                "The film is now {w}×{h} ({:.2}:1) to match your first clip",
+                w as f64 / h as f64
+            ));
+        }
     }
 
     /// Slider-style edit: one undo step per gesture (same key within 1.5 s).
@@ -600,6 +728,9 @@ impl App {
             s.last_live_edit = Some((key.to_string(), Instant::now()));
             s.dirty = true;
             f(&mut s.project);
+        }
+        if crate::anamorphic::follow_canvas(&mut self.state.borrow_mut().project).is_some() {
+            self.schedule_rebuild();
         }
         if rebuild {
             self.schedule_rebuild();
@@ -747,6 +878,7 @@ impl App {
         let app = self.clone();
         glib::spawn_future_local(async move {
             let mut at = at;
+            let mut batch_answer: Option<crate::desqueeze::Desqueeze> = None;
             for path in paths {
                 let p2 = path.clone();
                 let info = gio::spawn_blocking(move || crate::media::probe(&p2)).await;
@@ -785,20 +917,69 @@ impl App {
                 for n in &info.notes {
                     app.toast(n);
                 }
+                let mut clip = clip;
                 let len = clip.duration;
-                let first_video = info.video.is_some() && !info.is_image;
+                let is_video = info.video.is_some() && !info.is_image;
+                // Anamorphic: the file's own tag, then the project lens, then ask.
+                if is_video {
+                    let (w, h) = info
+                        .video
+                        .as_ref()
+                        .map(|v| (v.width, v.height))
+                        .unwrap_or((0, 0));
+                    let decision = {
+                        let s = app.state.borrow();
+                        crate::anamorphic::decide(
+                            info.lens_tag.clone(),
+                            s.project.lens.as_ref(),
+                            w,
+                            h,
+                        )
+                    };
+                    match decision {
+                        crate::anamorphic::ImportLens::FromFile(d) => {
+                            app.toast("Lens found in the file: desqueezed automatically");
+                            clip.desqueeze = d;
+                        }
+                        crate::anamorphic::ImportLens::Project(d) => clip.desqueeze = d,
+                        crate::anamorphic::ImportLens::Ask => {
+                            if let Some(d) = batch_answer.clone() {
+                                clip.desqueeze = d;
+                            } else if let Some((d, for_all)) =
+                                dialogs::ask_lens(&app, &clip.name(), w, h).await
+                            {
+                                if for_all {
+                                    app.state.borrow_mut().project.lens = if d.factor > 1.0 {
+                                        Some(d.clone())
+                                    } else {
+                                        None
+                                    };
+                                }
+                                batch_answer = Some(d.clone());
+                                clip.desqueeze = d;
+                            }
+                        }
+                        crate::anamorphic::ImportLens::None => {}
+                    }
+                }
                 let id = app.edit(|p| {
-                    if first_video && p.canvas_auto {
+                    // Frame rate from the first video clip; the film's shape
+                    // follows that clip after desqueeze (anamorphic::follow_canvas).
+                    let first = !p.video.clips.iter().any(|c| {
+                        matches!(
+                            c.kind,
+                            ClipKind::Media {
+                                has_video: true,
+                                ..
+                            }
+                        )
+                    });
+                    if is_video && first && p.canvas_auto {
                         if let Some(v) = &info.video {
                             let fps = if v.fps > 0.0 { v.fps } else { 24.0 };
                             let (num, den) = fps_fraction(fps);
-                            p.canvas = crate::project::Canvas {
-                                width: v.width,
-                                height: v.height,
-                                fps_num: num,
-                                fps_den: den,
-                            };
-                            p.canvas_auto = false;
+                            p.canvas.fps_num = num;
+                            p.canvas.fps_den = den;
                         }
                     }
                     edit::add_clip(p, track, clip, at)
@@ -962,9 +1143,19 @@ impl App {
 
     // ------------------------------------------------------------ playback
 
-    fn preview_size(&self) -> (u32, u32) {
+    /// The project as the viewer should show it (squeezed A/B view or not).
+    fn view_project(&self) -> Project {
         let s = self.state.borrow();
-        let c = &s.project.canvas;
+        if s.squeezed_view {
+            crate::anamorphic::squeezed_view(&s.project)
+        } else {
+            s.project.clone()
+        }
+    }
+
+    fn preview_size_for(&self, p: &Project) -> (u32, u32) {
+        let s = self.state.borrow();
+        let c = &p.canvas;
         let h = s.settings.preview_height.min(c.height).max(144);
         let w = ((c.width as f64 * h as f64 / c.height as f64) / 2.0).round() as u32 * 2;
         (w.max(2), h - h % 2)
@@ -974,16 +1165,13 @@ impl App {
         if let Some(id) = self.rebuild_pending.take() {
             id.remove();
         }
-        let (w, h) = self.preview_size();
-        let (fps_num, fps_den, playhead, project) = {
-            let s = self.state.borrow();
-            (
-                s.project.canvas.fps_num,
-                s.project.canvas.fps_den,
-                s.playhead,
-                s.project.clone(),
-            )
-        };
+        let project = self.view_project();
+        let (w, h) = self.preview_size_for(&project);
+        let (fps_num, fps_den, playhead) = (
+            project.canvas.fps_num,
+            project.canvas.fps_den,
+            self.state.borrow().playhead,
+        );
         let playing = self.engine.borrow().is_playing();
         {
             let mut e = self.engine.borrow_mut();
@@ -1000,6 +1188,10 @@ impl App {
         e.seek(playhead, true);
         if playing {
             e.play();
+        }
+        drop(e);
+        if let Some(w) = self.w.get() {
+            w.guides.queue_draw();
         }
     }
 
@@ -1500,6 +1692,46 @@ impl App {
                 });
                 r.map(|_| Reply::ok(json!(null))).unwrap_or_else(Reply::err)
             }
+            Command::DesqueezeAll {
+                factor,
+                lens_coverage,
+                footage_area,
+            } => {
+                if factor != 1.0
+                    && !(crate::desqueeze::MIN_FACTOR..=crate::desqueeze::MAX_FACTOR)
+                        .contains(&factor)
+                {
+                    return Reply::err("factor must be 1.0 (off) or 1.01 to 3.00");
+                }
+                let n = self.edit(|p| {
+                    let mut d = crate::desqueeze::Desqueeze {
+                        factor,
+                        ..Default::default()
+                    };
+                    if let Some(v) = lens_coverage {
+                        d.lens_coverage = v;
+                    }
+                    if let Some(v) = footage_area {
+                        d.footage_area = v;
+                    }
+                    let mut n = 0;
+                    for c in p.video.clips.iter_mut() {
+                        if matches!(
+                            c.kind,
+                            ClipKind::Media {
+                                has_video: true,
+                                ..
+                            }
+                        ) {
+                            c.desqueeze = d.clone();
+                            n += 1;
+                        }
+                    }
+                    p.lens = if factor > 1.0 { Some(d) } else { None };
+                    n
+                });
+                Reply::ok(json!({ "clips": n }))
+            }
             Command::SyncAudio {
                 reference: _,
                 other,
@@ -1579,8 +1811,12 @@ impl App {
                 });
                 r.map(|_| Reply::ok(json!(null))).unwrap_or_else(Reply::err)
             }
-            Command::Export { path, preset } => {
-                match dialogs::start_export(self, preset, PathBuf::from(path), None) {
+            Command::Export {
+                path,
+                preset,
+                keep_pixels,
+            } => {
+                match dialogs::start_export(self, preset, PathBuf::from(path), keep_pixels, None) {
                     Ok(()) => Reply::ok(json!("exporting")),
                     Err(e) => Reply::err(e),
                 }

@@ -21,6 +21,7 @@
       <li>Anamorphic desqueeze for full-frame and Super 35, with any squeeze factor for odd lenses</li>
       <li>Pictures you can stretch to any length, title cards and rolling credits in any installed font</li>
       <li>Record narration over the film while it plays</li>
+      <li>Record from an HDMI capture card, desqueezed live</li>
       <li>Export sized for a Blu-ray disc, or high-quality small files for Jellyfin</li>
       <li>Optional local link so Phosphor (or a local model) can run simple commands</li>
     </ul>
@@ -37,6 +38,11 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.1.1" date="2026-12-20">
+      <description>
+        <p>Anamorphic made seamless: the film follows your first clip's desqueezed shape, a project lens, a lens question on import, "use on all clips like this", squeezed/desqueezed viewer toggle, frame lines, and exports that keep the recorded pixels with an aspect flag. New: record from an HDMI capture card with live desqueeze. Fixed: export bitrate and quality settings were not being applied.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-19">
       <description>
         <p>First release: timeline editing, clap sync, LUTs and basic grade, anamorphic desqueeze, titles and credits, narration, Blu-ray and Jellyfin export, Phosphor command link.</p>
