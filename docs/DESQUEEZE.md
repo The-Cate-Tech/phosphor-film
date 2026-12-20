@@ -35,6 +35,27 @@ scales down keeping the shape.
 Clips with other shapes (a spherical B-camera, a phone clip) are fitted
 into it.
 
+## Seamless workflow (0.1.1)
+- **The film follows your first clip.** Until you pick a shape yourself, the
+  film's shape is the first video clip's shape *after* desqueeze. Set 1.33x
+  on it and the film becomes 2.36:1 at once (a note says so).
+- **Lens question on import.** 4:3 and 3:2 (open gate) clips are usually
+  anamorphic, so Film asks once, offering My lenses and common factors.
+  "Use this lens for every new clip" makes it the project lens. One
+  question per batch of files.
+- **Project lens.** New video clips arrive desqueezed. Set it from the
+  question, or a clip's "Use for every new clip".
+- **Use on N other clips recorded at W×H**: one click for the rest of the shoot.
+- **Lens in the file.** Captures carry the lens in a comment tag; Film reads
+  it on import (order: file tag, project lens, question).
+- **As recorded** (under the viewer): A/B the squeezed original against the
+  desqueezed result.
+- **Frame lines**: 2.76, 2.40, 2.39, 2.35, 2:1, 1.85, 16:9, 4:3 drawn over
+  the picture, with the outside dimmed.
+- **Keep recorded pixels** (Export): see EXPORT.md.
+
+Phosphor can do it in one line: `{"cmd":"desqueeze_all","factor":1.33}`.
+
 ## My lenses
 Name, factor, coverage, corner trim and notes, saved in
 `~/.config/phosphor-film/settings.json`, offered on every clip.

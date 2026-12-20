@@ -193,9 +193,13 @@ pub struct Project {
     pub file_version: u32,
     pub name: String,
     pub canvas: Canvas,
-    /// True until the first video clip sets the canvas from its own shape.
+    /// True while the film's shape follows the first video clip (after
+    /// desqueeze). Choosing a shape yourself sets it false.
     #[serde(default = "yes")]
     pub canvas_auto: bool,
+    /// Project lens: new video clips arrive with this desqueeze.
+    #[serde(default)]
+    pub lens: Option<Desqueeze>,
     pub video: Track,
     pub audio: Vec<Track>,
     pub narration: Track,
@@ -213,6 +217,7 @@ impl Default for Project {
             name: "Untitled film".into(),
             canvas: Canvas::default(),
             canvas_auto: true,
+            lens: None,
             video: Track::new("Video"),
             audio: (0..MAX_AUDIO_TRACKS)
                 .map(|i| Track::new(&format!("Audio {}", i + 1)))

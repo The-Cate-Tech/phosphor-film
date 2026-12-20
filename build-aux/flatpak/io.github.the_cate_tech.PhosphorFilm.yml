@@ -40,6 +40,8 @@ finish-args:
   - --filesystem=home
   - --filesystem=/media
   - --filesystem=/run/media
+  # Capture cards and cameras (/dev/video*).
+  - --device=all
   # The local Phosphor command socket ($XDG_RUNTIME_DIR/phosphor-film.sock).
   - --filesystem=xdg-run/phosphor-film.sock
 

@@ -108,5 +108,35 @@ here; fine for H.264/HEVC delivery, can band on heavy V-Log pushes.
 **D22 — Nothing leaves the machine.** No telemetry, no update checks, no
 accounts, no network code apart from the local socket.
 
+## 0.1.1 (2026-12-20)
+
+**D24 — The film follows its first clip after desqueeze** (`canvas_auto`
+now means "follows"); the first clip only sets the frame rate on import.
+0.1.0 set the shape from the squeezed recording, so a 1.33x clip was
+cropped back into 16:9 until you pressed "Make the whole film this shape".
+
+**D25 — Lens priority on import: file tag → project lens → ask.** Ask
+only for 4:3 / 3:2 shapes (aspect ≤ 1.55), once per batch.
+
+**D26 — Keep-recorded-pixels export uses a square-pixel timeline** with
+non-uniform placement, and adds the aspect flag at the end (Matroska
+display size; x264/x265 `sar=`). Putting the aspect in the timeline's caps
+made the compositor resample on its own (tested: 14% too narrow), and
+rewriting caps into the encoder broke negotiation.
+
+**D27 — Fix: encoder settings are hooked before render settings.** GES
+builds the encoder and muxer while applying the render settings, so 0.1.0's
+hook never saw them: every export ran on encoder defaults (the 40 Mbit/s
+Blu-ray cap included). Now hooked first, plus a sweep of existing elements.
+
+**D28 — Capture records the original by default** and stores the lens in
+the file; "bake" is optional. One resample instead of two.
+
+**D29 — Live preview desqueeze is GTK's job** (an AspectFrame stretching
+the GPU paintable), not a GStreamer scaler: free, and lens changes are instant.
+
+**D30 — Captures are Matroska + FLAC**: survives interruption; lossless,
+patent-free sound.
+
 **D23 — Copyright held by Dennis Walter Godowsky personally; GPL-3.0-or-later;
 names/icon as trademarks** (same as the rest of the suite).

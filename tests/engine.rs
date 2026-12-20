@@ -366,3 +366,101 @@ fn animated_titles_attach_and_render() {
     timeline::render_blocking(&p, &plan, &out, false, |_| {}).unwrap();
     assert!((media::probe(&out).unwrap().duration - 4.5).abs() < 0.2);
 }
+
+/// First frame of a file as RGB, decoded with GStreamer.
+fn first_frame_rgb(path: &Path) -> (u32, u32, Vec<u8>) {
+    use gst::prelude::*;
+    let p = gst::parse::launch(&format!(
+        "filesrc location=\"{}\" ! decodebin ! videoconvert ! video/x-raw,format=RGB ! appsink name=s sync=false",
+        path.display()
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let sink = p
+        .by_name("s")
+        .unwrap()
+        .downcast::<gst_app::AppSink>()
+        .unwrap();
+    p.set_state(gst::State::Playing).unwrap();
+    let sample = sink
+        .try_pull_sample(gst::ClockTime::from_seconds(20))
+        .expect("a frame");
+    p.set_state(gst::State::Null).unwrap();
+    let caps = sample.caps().unwrap();
+    let s = caps.structure(0).unwrap();
+    let (w, h) = (
+        s.get::<i32>("width").unwrap() as u32,
+        s.get::<i32>("height").unwrap() as u32,
+    );
+    let buf = sample.buffer().unwrap().map_readable().unwrap();
+    let stride = (buf.len() / h as usize) as u32;
+    let mut out = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        let row = &buf[(y * stride) as usize..(y * stride + w * 3) as usize];
+        out.extend_from_slice(row);
+    }
+    (w, h, out)
+}
+
+/// Width in pixels of the first SMPTE colour bar on row `y`.
+fn first_bar_width(w: u32, rgb: &[u8], y: u32) -> u32 {
+    let px = |x: u32| {
+        let o = ((y * w + x) * 3) as usize;
+        (rgb[o] as i32, rgb[o + 1] as i32, rgb[o + 2] as i32)
+    };
+    let c0 = px(2);
+    (2..w)
+        .find(|&x| {
+            let c = px(x);
+            (c.0 - c0.0).abs() + (c.1 - c0.1).abs() + (c.2 - c0.2).abs() > 120
+        })
+        .unwrap_or(w)
+}
+
+#[test]
+fn keep_recorded_pixels_export_is_not_resampled() {
+    if !can_run() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cam = camera_clip(dir.path(), "squeezed.MOV", 2, 640, 360, 0.5);
+    let (sw, _, src) = first_frame_rgb(&cam);
+    let src_bar = first_bar_width(sw, &src, 60);
+
+    let mut p = project::Project::default();
+    let mut c = media_clip(&cam, 0.0);
+    c.desqueeze.factor = 1.33;
+    edit::add_clip(&mut p, project::TrackRef::Video, c, 0.0);
+    phosphor_film::anamorphic::follow_canvas(&mut p);
+    assert_eq!((p.canvas.width, p.canvas.height), (850, 360));
+    p.canvas.fps_num = 24;
+    p.canvas.fps_den = 1;
+    let f = phosphor_film::anamorphic::uniform_squeeze(&p).unwrap();
+    let plan = export::plan(
+        export::Preset::Jellyfin { hevc: false },
+        p.duration(),
+        850,
+        360,
+        &factories(),
+    )
+    .unwrap();
+    let plan = export::keep_recorded_pixels(plan, 850, 360, f).unwrap();
+    let out = std::env::temp_dir().join("pf-kept.mkv");
+    timeline::render_blocking(&p, &plan, &out, false, |_| {}).unwrap();
+
+    let info = media::probe(&out).unwrap();
+    let v = info.video.unwrap();
+    assert_eq!((v.width, v.height), (640, 360));
+    assert!(
+        (info.pixel_aspect - 1.33).abs() < 0.01,
+        "pixel aspect {}",
+        info.pixel_aspect
+    );
+    let (ow, _, rgb) = first_frame_rgb(&out);
+    let out_bar = first_bar_width(ow, &rgb, 60);
+    assert!(
+        (out_bar as i32 - src_bar as i32).abs() <= 2,
+        "bar {out_bar} vs source {src_bar}: picture was resampled"
+    );
+}

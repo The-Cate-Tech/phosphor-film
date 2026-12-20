@@ -35,19 +35,26 @@ pub fn secs(t: gst::ClockTime) -> f64 {
 #[derive(Clone, Copy, Debug)]
 struct Frame {
     out_h: u32,
-    scale: f64,
+    sx: f64,
+    sy: f64,
     off_x: f64,
     off_y: f64,
 }
 
 impl Frame {
-    fn new(canvas_w: u32, canvas_h: u32, out_w: u32, out_h: u32) -> Frame {
-        let scale = (out_w as f64 / canvas_w as f64).min(out_h as f64 / canvas_h as f64);
+    /// `par` > 1 means output pixels are shown `par` times wider than tall
+    /// (anamorphic "keep recorded pixels" export).
+    fn new(canvas_w: u32, canvas_h: u32, out_w: u32, out_h: u32, par: f64) -> Frame {
+        let shown_w = out_w as f64 * par;
+        let s = (shown_w / canvas_w as f64).min(out_h as f64 / canvas_h as f64);
+        let sx = s / par;
+        let sy = s;
         Frame {
             out_h,
-            scale,
-            off_x: (out_w as f64 - canvas_w as f64 * scale) / 2.0,
-            off_y: (out_h as f64 - canvas_h as f64 * scale) / 2.0,
+            sx,
+            sy,
+            off_x: (out_w as f64 - canvas_w as f64 * sx) / 2.0,
+            off_y: (out_h as f64 - canvas_h as f64 * sy) / 2.0,
         }
     }
 }
@@ -60,6 +67,8 @@ pub struct Engine {
     pub gpu_grade: bool,
     /// Output size of the video track (preview may be smaller than the canvas).
     out: (u32, u32),
+    /// Output pixel aspect ratio (1.0 except "keep recorded pixels").
+    par: f64,
 }
 
 impl Engine {
@@ -92,16 +101,27 @@ impl Engine {
             _audio_track: audio_track,
             gpu_grade,
             out: (1920, 1080),
+            par: 1.0,
         })
     }
 
     pub fn set_output(&mut self, w: u32, h: u32, fps_num: i32, fps_den: i32) {
+        self.set_output_par(w, h, fps_num, fps_den, 1.0);
+    }
+
+    pub fn set_output_par(&mut self, w: u32, h: u32, fps_num: i32, fps_den: i32, par: f64) {
         self.out = (w, h);
+        self.par = par;
+        // The timeline itself always runs square-pixel: given a pixel aspect
+        // the compositor does its own aspect maths and resamples. The
+        // squeeze is done by placement (Frame) and the flag is added after
+        // the encoder (see `render`).
         self.video_track.set_restriction_caps(
             &gst::Caps::builder("video/x-raw")
                 .field("width", w as i32)
                 .field("height", h as i32)
                 .field("framerate", gst::Fraction::new(fps_num, fps_den))
+                .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
                 .build(),
         );
     }
@@ -111,7 +131,13 @@ impl Engine {
         for l in self.timeline.layers() {
             let _ = self.timeline.remove_layer(&l);
         }
-        let frame = Frame::new(p.canvas.width, p.canvas.height, self.out.0, self.out.1);
+        let frame = Frame::new(
+            p.canvas.width,
+            p.canvas.height,
+            self.out.0,
+            self.out.1,
+            self.par,
+        );
         let tracks: Vec<TrackRef> = Project::all_tracks();
         for t in tracks {
             let layer = self.timeline.append_layer();
@@ -249,10 +275,10 @@ impl Engine {
     }
 
     fn set_placement(&self, clip: &ges::Clip, pl: desqueeze::Placement, f: Frame) {
-        let x = (pl.posx as f64 * f.scale + f.off_x).round() as i32;
-        let y = (pl.posy as f64 * f.scale + f.off_y).round() as i32;
-        let w = (pl.width as f64 * f.scale).round().max(1.0) as i32;
-        let h = (pl.height as f64 * f.scale).round().max(1.0) as i32;
+        let x = (pl.posx as f64 * f.sx + f.off_x).round() as i32;
+        let y = (pl.posy as f64 * f.sy + f.off_y).round() as i32;
+        let w = (pl.width as f64 * f.sx).round().max(1.0) as i32;
+        let h = (pl.height as f64 * f.sy).round().max(1.0) as i32;
         let _ = clip.set_child_property("posx", x.to_value());
         let _ = clip.set_child_property("posy", y.to_value());
         let _ = clip.set_child_property("width", w.to_value());
@@ -454,6 +480,80 @@ fn configure_encoder(el: &gst::Element, plan: &Plan) {
     }
 }
 
+/// Configure an encoder/muxer once (guarded so it isn't done twice) and,
+/// for keep-recorded-pixels exports, flag the encoder's input aspect.
+fn prepare_element(el: &gst::Element, plan: &Plan) {
+    let Some(f) = el.factory() else { return };
+    let name = f.name();
+    let interesting = name == plan.video_factory.as_str()
+        || name == plan.audio_factory.as_str()
+        || (name.ends_with("mux") && !name.contains("demux"));
+    if !interesting {
+        return;
+    }
+    unsafe {
+        if el.data::<bool>("pf-configured").is_some() {
+            return;
+        }
+        el.set_data("pf-configured", true);
+    }
+    if std::env::var_os("PF_DEBUG_ENC").is_some() {
+        eprintln!("phosphor-film: configuring {name}");
+    }
+    configure_encoder(el, plan);
+    if let Some(par) = plan.pixel_aspect {
+        let frac = gst::Fraction::approximate_f64(par).unwrap_or(gst::Fraction::new(1, 1));
+        if name.ends_with("mux") {
+            // The container's display size: Matroska stores it from the
+            // video pad's caps, and every player honours it.
+            el.connect_pad_added(move |_, pad| {
+                if pad.name().starts_with("video") {
+                    flag_pixel_aspect(pad, par);
+                }
+            });
+            for pad in el.sink_pads() {
+                if pad.name().starts_with("video") {
+                    flag_pixel_aspect(&pad, par);
+                }
+            }
+        } else if name == "x264enc" || name == "x265enc" {
+            // Also in the bitstream (VUI sample aspect ratio) where the
+            // encoder lets us set it.
+            // ":" separates options here, so use x264/x265's "w/h" form.
+            let sar = format!("sar={}/{}", frac.numer(), frac.denom());
+            let cur: String = el.property("option-string");
+            let joined = if cur.is_empty() {
+                sar
+            } else {
+                format!("{cur}:{sar}")
+            };
+            el.set_property("option-string", joined);
+        }
+    }
+}
+
+/// Mark a pad's raw video as anamorphic: rewrite its caps to carry the
+/// pixel aspect ratio, which the parser and muxer then store (H.264/HEVC
+/// SAR and Matroska display size). The pixels themselves are untouched.
+fn flag_pixel_aspect(pad: &gst::Pad, par: f64) {
+    let frac = gst::Fraction::approximate_f64(par).unwrap_or(gst::Fraction::new(1, 1));
+    pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+        if let Some(gst::PadProbeData::Event(ev)) = &info.data {
+            if let gst::EventView::Caps(c) = ev.view() {
+                let mut caps = c.caps().to_owned();
+                {
+                    let caps = caps.make_mut();
+                    for s in caps.iter_mut() {
+                        s.set("pixel-aspect-ratio", frac);
+                    }
+                }
+                info.data = Some(gst::PadProbeData::Event(gst::event::Caps::new(&caps)));
+            }
+        }
+        gst::PadProbeReturn::Ok
+    });
+}
+
 pub fn encoding_profile(plan: &Plan) -> gst_pbutils::EncodingContainerProfile {
     let video =
         gst_pbutils::EncodingVideoProfile::builder(&gst::Caps::from_str(&plan.video_caps).unwrap())
@@ -502,8 +602,20 @@ pub fn render(
         }
     }
     let mut eng = Engine::new(gpu_grade)?;
-    eng.set_output(plan.width, plan.height, p.canvas.fps_num, p.canvas.fps_den);
+    eng.set_output_par(
+        plan.width,
+        plan.height,
+        p.canvas.fps_num,
+        p.canvas.fps_den,
+        plan.pixel_aspect.unwrap_or(1.0),
+    );
     eng.rebuild(p)?;
+    // Hook encoder set-up BEFORE the render settings: GES builds encodebin
+    // (encoder, muxer) while applying them, so a hook connected afterwards
+    // never sees them (0.1.0 bug: bitrates were silently left at defaults).
+    let plan2 = plan.clone();
+    eng.pipeline
+        .connect_deep_element_added(move |_, _, el| prepare_element(el, &plan2));
     let uri = crate::media::to_uri(out_path);
     let profile = encoding_profile(plan);
     eng.pipeline
@@ -512,9 +624,10 @@ pub fn render(
     eng.pipeline
         .set_mode(ges::PipelineFlags::RENDER)
         .map_err(|e| format!("couldn't switch to export: {e}"))?;
-    let plan2 = plan.clone();
-    eng.pipeline
-        .connect_deep_element_added(move |_, _, el| configure_encoder(el, &plan2));
+    // And catch anything created before the hook could fire.
+    for el in eng.pipeline.iterate_recurse().into_iter().flatten() {
+        prepare_element(&el, plan);
+    }
     Ok(eng)
 }
 

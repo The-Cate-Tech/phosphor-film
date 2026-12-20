@@ -471,6 +471,57 @@ fn anamorphic_section(
         l.add_css_class("warning");
         panel.append(&l);
     }
+    // Workflow helpers (0.1.1).
+    let same = {
+        let s = app.state.borrow();
+        s.project
+            .video
+            .clips
+            .iter()
+            .filter(|c| {
+                c.id != id
+                    && matches!(c.kind, ClipKind::Media { src_w: w2, src_h: h2, has_video: true, .. } if w2 == src_w && h2 == src_h)
+            })
+            .count()
+    };
+    if same > 0 && src_w > 0 {
+        let b = gtk::Button::with_label(&format!(
+            "Use on {same} other clip{} recorded at {src_w}×{src_h}",
+            if same == 1 { "" } else { "s" }
+        ));
+        let a = app.clone();
+        b.connect_clicked(move |_| {
+            let n = a.edit(|p| crate::anamorphic::apply_to_matching(p, id));
+            a.toast(&format!(
+                "Lens applied to {n} clip{}",
+                if n == 1 { "" } else { "s" }
+            ));
+        });
+        panel.append(&b);
+    }
+    let is_project_lens = app.state.borrow().project.lens.as_ref() == Some(d);
+    let pl = gtk::Button::with_label(if is_project_lens {
+        "This is the project lens ✓"
+    } else {
+        "Use for every new clip (project lens)"
+    });
+    pl.set_sensitive(!is_project_lens && d.factor > 1.0);
+    pl.set_tooltip_text(Some(
+        "New video clips you add will arrive already desqueezed with this lens",
+    ));
+    let a = app.clone();
+    let d3 = d.clone();
+    pl.connect_clicked(move |_| {
+        let d = d3.clone();
+        a.edit(move |p| p.lens = Some(d));
+        a.toast("Project lens set: new clips arrive desqueezed");
+    });
+    panel.append(&pl);
+    if src_w > 0 && d.is_active() && app.state.borrow().project.canvas_auto {
+        panel.append(&note(
+            "The film's shape follows your first clip automatically.",
+        ));
+    }
     if src_w > 0 && d.is_active() {
         let g = d.geometry(src_w, src_h);
         panel.append(&note(&format!(

@@ -29,6 +29,11 @@ pub struct MediaInfo {
     pub audio_caps: String,
     pub is_image: bool,
     pub notes: Vec<String>,
+    /// Lens Film wrote into the file (captures), if any.
+    #[serde(skip)]
+    pub lens_tag: Option<crate::desqueeze::Desqueeze>,
+    /// Pixel aspect ratio the file declares (1.0 = square pixels).
+    pub pixel_aspect: f64,
 }
 
 pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"];
@@ -135,6 +140,37 @@ pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
     let info = disc
         .discover_uri(&uri)
         .map_err(|e| format!("can't read {}: {e}", path.display()))?;
+    let mut tag_text = String::new();
+    let mut collect = |tl: &gst::TagList| {
+        for (name, value) in tl.iter() {
+            if name.contains("comment") || name == "description" {
+                if let Ok(t) = value.get::<String>() {
+                    // Matroska writers may escape '=' ',' '{' with backslashes.
+                    let t = t
+                        .replace("\\=", "=")
+                        .replace("\\,", ",")
+                        .replace("\\{", "{")
+                        .replace("\\}", "}");
+                    tag_text.push_str(&t);
+                    tag_text.push('\n');
+                }
+            }
+        }
+    };
+    // Container tags (deprecated accessor, but the only one that returns
+    // the file-level tags Matroska stores our lens in).
+    #[allow(deprecated)]
+    if let Some(t) = info.tags() {
+        collect(&t);
+    }
+    if let Some(t) = info.stream_info().and_then(|s| s.tags()) {
+        collect(&t);
+    }
+    for st in info.stream_list() {
+        if let Some(t) = st.tags() {
+            collect(&t);
+        }
+    }
     let mut m = MediaInfo {
         uri,
         duration: info
@@ -153,6 +189,12 @@ pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
             0.0
         };
         m.is_image = vs.is_image() || is_image_path(path);
+        let par = vs.par();
+        m.pixel_aspect = if par.denom() > 0 && par.numer() > 0 {
+            par.numer() as f64 / par.denom() as f64
+        } else {
+            1.0
+        };
         m.video = Some(VideoInfo {
             width: vs.width(),
             height: vs.height(),
@@ -162,6 +204,10 @@ pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
             chroma,
             format,
         });
+    }
+    m.lens_tag = crate::anamorphic::from_tag(&tag_text);
+    if m.pixel_aspect == 0.0 {
+        m.pixel_aspect = 1.0;
     }
     let audio = info.audio_streams();
     m.audio_streams = audio.len();

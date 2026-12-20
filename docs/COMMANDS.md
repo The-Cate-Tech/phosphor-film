@@ -38,11 +38,12 @@ in a model's prompt.
 | `grade` | `id`, `temperature`?, `tint`?, `brightness`?, `shadows`?, `highlights`? | |
 | `lut` | `id`, `path` (null removes), `strength`? | |
 | `desqueeze` | `id`, `factor`, `lens_coverage`?, `footage_area`?, `crop_to_aspect`? | coverage: `"FullFrame"` / `"Super35"` |
+| `desqueeze_all` | `factor`, `lens_coverage`?, `footage_area`? | same desqueeze on every video clip, and make it the project lens |
 | `sync_audio` | `reference`, `other` | clap-sync `other` to the camera clip |
 | `title.add` | `text`, `kind`?, `font`?, `at`?, `seconds`?, `animation`? | kind `"Card"`/`"Credits"`; returns `id` |
 | `title.edit` | `id`, `text`?, `font`?, `size`? | |
 | `title.animate` | `id`, `animation` | `none`, `fade`, `rise`, `drift`, `drop` |
-| `export` | `path`, `preset` | `{"preset":"jellyfin","hevc":true}`, `{"preset":"blu_ray_player","disc":"bd50"}`, `{"preset":"blu_ray_archive","disc":"bd25"}` |
+| `export` | `path`, `preset`, `keep_pixels`? | `{"preset":"jellyfin","hevc":true}`, `{"preset":"blu_ray_player","disc":"bd50"}`, `{"preset":"blu_ray_archive","disc":"bd25"}` |
 | `save` / `open` | `path` | |
 | `undo` | | |
 

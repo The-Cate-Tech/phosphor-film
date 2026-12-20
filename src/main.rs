@@ -9,6 +9,7 @@
 //!   phosphor-film --export P.pfilm PRESET OUT   export without the window
 //!                 PRESET: bluray-player[-25|-50|-100], bluray-archive[-25|-50|-100],
 //!                         jellyfin-hevc, jellyfin-h264
+//!   phosphor-film --list-capture-devices   capture cards, cameras, mics and their modes
 //!   phosphor-film --selftest          check the GPU grade and the engine
 //!   phosphor-film --version
 
@@ -95,6 +96,13 @@ fn main() -> ExitCode {
                 return fail(e);
             }
             print!("{}", codecs::report());
+            ExitCode::SUCCESS
+        }
+        Some("--list-capture-devices") => {
+            if let Err(e) = init() {
+                return fail(e);
+            }
+            print!("{}", phosphor_film::capture::report());
             ExitCode::SUCCESS
         }
         Some("--selftest") => {

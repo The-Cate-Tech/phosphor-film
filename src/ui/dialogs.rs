@@ -271,12 +271,23 @@ pub fn export(app: &Rc<App>) {
     let progress = gtk::ProgressBar::new();
     progress.set_show_text(true);
     progress.set_visible(false);
+    let squeeze = crate::anamorphic::uniform_squeeze(&app.state.borrow().project);
+    let keep = gtk::Switch::new();
+    keep.set_valign(gtk::Align::Center);
+    let keep_row =
+        super::inspector_labelled("Keep recorded pixels (anamorphic flag, no resize)", &keep);
+    keep_row.set_tooltip_text(Some(
+        "Stores the squeezed frames untouched with an aspect flag; Jellyfin, mpv and VLC stretch them on playback. \
+         Sharper and smaller. Not for Blu-ray player discs.",
+    ));
+    keep_row.set_visible(false);
     let go = gtk::Button::with_label("Choose where to save…");
     go.add_css_class("suggested-action");
     go.add_css_class("pill");
     bx.append(&super::inspector_labelled("What for", &preset));
     let disc_row = super::inspector_labelled("Disc", &disc);
     bx.append(&disc_row);
+    bx.append(&keep_row);
     bx.append(&desc);
     bx.append(&summary);
     bx.append(&progress);
@@ -294,6 +305,7 @@ pub fn export(app: &Rc<App>) {
             go.clone(),
             disc_row.clone(),
         );
+        let (keep, keep_row) = (keep.clone(), keep_row.clone());
         Rc::new(move || {
             let i = preset.selected();
             disc_row.set_visible(i < 2);
@@ -307,7 +319,13 @@ pub fn export(app: &Rc<App>) {
                     s.project.canvas.height,
                 )
             };
-            match crate::export::plan(p, dur, w, h, &crate::codecs::available_factories()) {
+            keep_row.set_visible(squeeze.is_some() && i != 0);
+            let planned = crate::export::plan(p, dur, w, h, &crate::codecs::available_factories())
+                .and_then(|pl| match (keep.is_active() && i != 0, squeeze) {
+                    (true, Some(f)) => crate::export::keep_recorded_pixels(pl, w, h, f),
+                    _ => Ok(pl),
+                });
+            match planned {
                 Ok(plan) => {
                     let mut t = format!(
                         "{} × {} · {} via {}{}\n",
@@ -357,11 +375,14 @@ pub fn export(app: &Rc<App>) {
     preset.connect_selected_notify(move |_| u());
     let u = update.clone();
     disc.connect_selected_notify(move |_| u());
+    let u = update.clone();
+    keep.connect_active_notify(move |_| u());
 
     let a = app.clone();
     let dlg2 = dlg.clone();
     go.connect_clicked(move |go| {
         let p = preset_of(preset.selected(), disc.selected());
+        let keep_on = keep.is_active() && preset.selected() != 0;
         let ext = crate::export::plan(p, 1.0, 1920, 1080, &crate::codecs::available_factories())
             .map(|pl| pl.extension)
             .unwrap_or("mkv");
@@ -391,7 +412,13 @@ pub fn export(app: &Rc<App>) {
             };
             progress.set_visible(true);
             go.set_sensitive(false);
-            if let Err(e) = start_export(&a2, p, path, Some((progress.clone(), dlg3.clone()))) {
+            if let Err(e) = start_export(
+                &a2,
+                p,
+                path,
+                keep_on,
+                Some((progress.clone(), dlg3.clone())),
+            ) {
                 a2.toast(&e);
                 go.set_sensitive(true);
             }
@@ -405,6 +432,7 @@ pub fn start_export(
     app: &Rc<App>,
     preset: Preset,
     path: PathBuf,
+    keep_pixels: bool,
     ui: Option<(gtk::ProgressBar, adw::Dialog)>,
 ) -> Result<(), String> {
     if app.export_job.borrow().is_some() {
@@ -415,13 +443,23 @@ pub fn start_export(
         (s.project.clone(), app.engine.borrow().gpu_grade)
     };
     let dur = project.duration();
-    let plan = crate::export::plan(
+    let mut plan = crate::export::plan(
         preset,
         dur,
         project.canvas.width,
         project.canvas.height,
         &crate::codecs::available_factories(),
     )?;
+    if keep_pixels {
+        let f = crate::anamorphic::uniform_squeeze(&project)
+            .ok_or("keep recorded pixels needs every video clip to share one anamorphic squeeze")?;
+        plan = crate::export::keep_recorded_pixels(
+            plan,
+            project.canvas.width,
+            project.canvas.height,
+            f,
+        )?;
+    }
     let path = if path.extension().is_none() {
         path.with_extension(plan.extension)
     } else {
@@ -752,4 +790,72 @@ pub fn about(app: &Rc<App>) {
         .copyright("© 2026 Dennis Walter Godowsky")
         .build();
     d.present(Some(&app.w().window));
+}
+
+// ---------------------------------------------------------------- anamorphic import
+
+/// Ask once whether a 4:3 / open-gate clip was shot anamorphic.
+/// Returns the chosen desqueeze and whether to use it for the whole project
+/// (None if the dialog was dismissed).
+pub async fn ask_lens(
+    app: &Rc<App>,
+    name: &str,
+    w: u32,
+    h: u32,
+) -> Option<(crate::desqueeze::Desqueeze, bool)> {
+    use crate::desqueeze::{Coverage, Desqueeze, Lens};
+    let dlg = adw::AlertDialog::new(
+        Some("Shot with an anamorphic lens?"),
+        Some(&format!(
+            "\u{201c}{name}\u{201d} is {w}×{h} ({:.2}:1). That shape is usually anamorphic. \
+             Pick the lens and Film will stretch it back. You can change it later on the clip.",
+            w as f64 / h.max(1) as f64
+        )),
+    );
+    let lenses: Vec<Lens> = app.state.borrow().settings.lenses.clone();
+    let factors = [1.25, 1.33, 1.35, 1.5, 1.55, 1.6, 1.65, 1.8, 2.0];
+    let mut items: Vec<String> = vec!["Normal lens (no squeeze)".into()];
+    items.extend(
+        lenses
+            .iter()
+            .map(|l| format!("{} ({:.2}x, {})", l.name, l.factor, l.coverage.label())),
+    );
+    items.extend(factors.iter().map(|f| format!("{f:.2}x anamorphic")));
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    let choice = gtk::DropDown::from_strings(&refs);
+    choice.set_selected(if lenses.is_empty() { 2 } else { 1 });
+    let area = gtk::DropDown::from_strings(&["Shot full frame", "Shot Super 35 / APS-C"]);
+    let all = gtk::CheckButton::with_label("Use this lens for every new clip in this project");
+    all.set_active(true);
+    let bx = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    bx.append(&choice);
+    bx.append(&area);
+    bx.append(&all);
+    dlg.set_extra_child(Some(&bx));
+    dlg.add_responses(&[("skip", "Not now"), ("ok", "Use it")]);
+    dlg.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    dlg.set_default_response(Some("ok"));
+    let resp = dlg.choose_future(Some(&app.w().window)).await;
+    if resp != "ok" {
+        return None;
+    }
+    let footage = if area.selected() == 1 {
+        Coverage::Super35
+    } else {
+        Coverage::FullFrame
+    };
+    let i = choice.selected() as usize;
+    let d = if i == 0 {
+        Desqueeze::default()
+    } else if i <= lenses.len() {
+        lenses[i - 1].to_desqueeze(footage)
+    } else {
+        Desqueeze {
+            factor: factors[i - 1 - lenses.len()],
+            lens_coverage: footage,
+            footage_area: footage,
+            ..Default::default()
+        }
+    };
+    Some((d, all.is_active()))
 }
