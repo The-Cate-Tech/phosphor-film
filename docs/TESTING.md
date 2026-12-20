@@ -44,3 +44,21 @@ microphone recording, Wayland/X11 desktop interaction. That's the manual list.
 10. Headphones on, Record narration over 10 s: meter moves, waveform draws, take lands on Narration.
 11. Export Jellyfin HEVC (GPU), Blu-ray player BD-50, Blu-ray archive BD-25: files play in mpv/Jellyfin; sizes match the estimate.
 12. Preferences → Let Phosphor control Film; `phosphor-film --cmd '{"cmd":"status"}'` answers; switch off: socket gone.
+
+## 0.1.1 additions
+
+Automated: 71 unit, 4 end-to-end (adds keep-recorded-pixels: exported
+pixels match the source's colour-bar widths, sample aspect 851:640), 3
+capture tests (GStreamer test sources standing in for a raw card and an
+MJPEG card, with sound: original kept and lens tag read back on import;
+baked desqueeze 640×360 → 960×360 at 1.5x with no tag; preview-only writes
+nothing).
+
+Manual on Petra:
+13. Drop in a 4:3 or open-gate anamorphic clip: the lens question appears; pick it with "every new clip": the film reshapes (note shows the size); later clips arrive desqueezed.
+14. "As recorded" toggles squeezed/desqueezed; frame lines 2.39 dim the right areas.
+15. Export Jellyfin HEVC with "Keep recorded pixels": Jellyfin/mpv show the right shape; `ffprobe` shows the sample aspect.
+16. `phosphor-film --list-capture-devices` lists the capture card with its modes and its HDMI sound.
+17. Record from capture card: live preview is desqueezed; record 30 s; stop; the take lands on the timeline already desqueezed; play it.
+18. Same with "Bake the desqueeze into the file": the file plays stretched in mpv.
+19. Export Blu-ray player BD-50 of a long film: `ffprobe` bitrate is at or under 40 Mbit/s (0.1.0 ignored this).
