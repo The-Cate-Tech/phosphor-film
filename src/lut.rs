@@ -26,6 +26,8 @@ pub struct Lut3d {
     pub data: Vec<[f32; 3]>,
     pub domain_min: [f32; 3],
     pub domain_max: [f32; 3],
+    /// Opacity per entry (green screen). None = fully opaque.
+    pub alpha: Option<Vec<f32>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -172,6 +174,7 @@ pub fn parse_cube(text: &str) -> Result<Lut3d, LutError> {
             data: rows,
             domain_min: dmin,
             domain_max: dmax,
+            alpha: None,
         })
     } else if size1 > 0 {
         if rows.len() != size1 {
@@ -285,6 +288,7 @@ fn expand_1d(title: String, table: &[[f32; 3]], dmin: [f32; 3], dmax: [f32; 3]) 
         data,
         domain_min: dmin,
         domain_max: dmax,
+        alpha: None,
     }
 }
 
@@ -305,6 +309,7 @@ impl Lut3d {
             data,
             domain_min: [0.0; 3],
             domain_max: [1.0; 3],
+            alpha: None,
         }
     }
 
@@ -315,6 +320,12 @@ impl Lut3d {
 
     /// Trilinear lookup. Same math as the GPU shader.
     pub fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let o = self.apply_rgba(rgb);
+        [o[0], o[1], o[2]]
+    }
+
+    /// `apply` with the table's opacity as the fourth value.
+    pub fn apply_rgba(&self, rgb: [f32; 3]) -> [f32; 4] {
         let n = self.size;
         let s = (n - 1) as f32;
         let mut p = [0f32; 3];
@@ -328,14 +339,19 @@ impl Lut3d {
             p[1] - i0[1] as f32,
             p[2] - i0[2] as f32,
         ];
-        let mut out = [0f32; 3];
+        let mut out = [0f32; 4];
         for dz in 0..2 {
             for dy in 0..2 {
                 for dx in 0..2 {
                     let w = (if dx == 1 { t[0] } else { 1.0 - t[0] })
                         * (if dy == 1 { t[1] } else { 1.0 - t[1] })
                         * (if dz == 1 { t[2] } else { 1.0 - t[2] });
-                    let v = self.at(i0[0] + dx, i0[1] + dy, i0[2] + dz);
+                    let (x, y, z) = (i0[0] + dx, i0[1] + dy, i0[2] + dz);
+                    let v = self.at(x, y, z);
+                    out[3] += w * self
+                        .alpha
+                        .as_ref()
+                        .map_or(1.0, |a| a[x + y * n + z * n * n]);
                     out[0] += v[0] * w;
                     out[1] += v[1] * w;
                     out[2] += v[2] * w;
@@ -362,7 +378,10 @@ impl Lut3d {
                     px[o] = v[0];
                     px[o + 1] = v[1];
                     px[o + 2] = v[2];
-                    px[o + 3] = 1.0;
+                    px[o + 3] = self
+                        .alpha
+                        .as_ref()
+                        .map_or(1.0, |a| a[r + g * n + b * n * n]);
                 }
             }
         }

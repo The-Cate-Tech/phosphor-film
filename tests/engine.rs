@@ -155,6 +155,7 @@ fn media_clip(path: &Path, start: f64) -> project::Clip {
         desqueeze: Default::default(),
         volume: 1.0,
         muted: false,
+        fx: Default::default(),
     }
 }
 
@@ -346,6 +347,7 @@ fn animated_titles_attach_and_render() {
             desqueeze: Default::default(),
             volume: 1.0,
             muted: false,
+            fx: Default::default(),
         };
         let at = p.duration();
         edit::add_clip(&mut p, project::TrackRef::Video, c, at);

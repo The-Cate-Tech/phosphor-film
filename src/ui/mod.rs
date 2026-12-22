@@ -1010,6 +1010,7 @@ impl App {
             desqueeze: Default::default(),
             volume: 1.0,
             muted: false,
+            fx: Default::default(),
         };
         let id = self.edit(|p| edit::add_clip(p, TrackRef::Video, clip, at));
         self.state.borrow_mut().selected_clip = Some(id);
@@ -1441,6 +1442,7 @@ impl App {
                             desqueeze: Default::default(),
                             volume: 1.0,
                             muted: false,
+                            fx: Default::default(),
                         };
                         self.edit(|p| {
                             // A new take replaces what it records over.
@@ -1874,6 +1876,7 @@ pub fn clip_from_info(path: &Path, info: &crate::media::MediaInfo) -> Option<Cli
         desqueeze: Default::default(),
         volume: 1.0,
         muted: false,
+        fx: Default::default(),
     })
 }
 

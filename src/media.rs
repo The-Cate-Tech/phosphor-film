@@ -230,6 +230,92 @@ pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
     Ok(m)
 }
 
+/// One frame of a file as RGB, scaled to fit `max_w` (even width).
+pub struct Still {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
+impl Still {
+    pub fn at(&self, fx: f64, fy: f64) -> [u8; 3] {
+        let x = ((self.width - 1) as f64 * fx) as usize;
+        let y = ((self.height - 1) as f64 * fy) as usize;
+        let o = (y * self.width as usize + x) * 3;
+        [self.rgb[o], self.rgb[o + 1], self.rgb[o + 2]]
+    }
+}
+
+/// Decode the frame at `t` seconds. Used by the green-screen button, the
+/// assistant and the tests; never on the GUI thread.
+pub fn frame_at(path: &std::path::Path, t: f64, max_w: u32) -> Result<Still, String> {
+    use gst::prelude::*;
+    let p = gst::parse::launch(
+        "uridecodebin name=d ! videoconvert ! videoscale ! capsfilter name=c ! appsink name=s sync=false max-buffers=1",
+    )
+    .map_err(|e| e.to_string())?
+    .downcast::<gst::Pipeline>()
+    .map_err(|_| "not a pipeline".to_string())?;
+    p.by_name("d")
+        .ok_or("no decoder")?
+        .set_property("uri", to_uri(path));
+    p.by_name("d").unwrap().set_property(
+        "caps",
+        gst::Caps::builder("video/x-raw").any_features().build(),
+    );
+    p.by_name("c").ok_or("no caps")?.set_property(
+        "caps",
+        gst::Caps::builder("video/x-raw")
+            .field("format", "RGB")
+            .field("width", gst::IntRange::new(2, max_w.max(2) as i32))
+            .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+            .build(),
+    );
+    let sink = p
+        .by_name("s")
+        .and_then(|e| e.downcast::<gst_app::AppSink>().ok())
+        .ok_or("no sink")?;
+    let out = (|| {
+        p.set_state(gst::State::Paused)
+            .map_err(|_| "can't open that file".to_string())?;
+        let (r, _, _) = p.state(gst::ClockTime::from_seconds(15));
+        r.map_err(|_| "can't decode that file".to_string())?;
+        if t > 0.0 {
+            p.seek_simple(
+                gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+                gst::ClockTime::from_nseconds((t * 1e9) as u64),
+            )
+            .map_err(|_| "can't jump to that moment".to_string())?;
+        }
+        let sample = sink
+            .try_pull_preroll(gst::ClockTime::from_seconds(15))
+            .ok_or("no picture at that moment")?;
+        let caps = sample.caps().ok_or("no caps")?;
+        let info = gst_video::VideoInfo::from_caps(caps).map_err(|e| e.to_string())?;
+        let buf = sample
+            .buffer()
+            .ok_or("no buffer")?
+            .map_readable()
+            .map_err(|e| e.to_string())?;
+        let (w, h, stride) = (
+            info.width() as usize,
+            info.height() as usize,
+            info.stride()[0] as usize,
+        );
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            rgb.extend_from_slice(&buf[y * stride..y * stride + w * 3]);
+        }
+        Ok(Still {
+            width: w as u32,
+            height: h as u32,
+            rgb,
+        })
+    })();
+    let _ = p.set_state(gst::State::Null);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

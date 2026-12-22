@@ -51,9 +51,21 @@ fn piece(c: &Clip, a: f64, b: f64) -> Option<Clip> {
         return None;
     }
     let mut p = c.clone();
-    p.inpoint = c.inpoint + (s - c.start);
+    p.inpoint = c.inpoint + (s - c.start) * c.speed();
     p.start = s;
     p.duration = e - s;
+    // A cut edge is a hard cut: fades and transitions belong to the
+    // clip's own ends, not to the new ones.
+    if s > c.start + EPS {
+        p.fx.fade_in = 0.0;
+        p.fx.sound_fade_in = 0.0;
+        p.fx.transition = None;
+        p.fx.spatial.flash = false;
+    }
+    if e < c.end() - EPS {
+        p.fx.fade_out = 0.0;
+        p.fx.sound_fade_out = 0.0;
+    }
     Some(p)
 }
 
@@ -126,6 +138,9 @@ pub fn delete_range(p: &mut Project, a: f64, b: f64, scope: Scope) -> Clipboard 
         tr.clips = keep;
         tr.sort();
     }
+    if ripple {
+        crate::captions::delete_range(&mut p.captions, a, b);
+    }
     removed
 }
 
@@ -166,6 +181,29 @@ pub fn insert_gap(p: &mut Project, at: f64, len: f64) {
             }
         }
     }
+    crate::captions::shift(&mut p.captions, at, len);
+}
+
+/// Everything (every track, and captions) starting at or after `at` moves.
+fn shift_from(p: &mut Project, at: f64, by: f64, except: u64) {
+    for t in Project::all_tracks() {
+        for c in p.track_mut(t).clips.iter_mut() {
+            if c.id != except && c.start >= at - EPS {
+                c.start = (c.start + by).max(0.0);
+            }
+        }
+    }
+    crate::captions::shift(&mut p.captions, at, by);
+}
+
+/// Where a change to clip `id`'s length pushes later material from: the
+/// next clip on the same track (it may overlap this one in a transition),
+/// or this clip's end.
+fn ripple_point(p: &Project, track: TrackRef, id: u64) -> f64 {
+    let clips = &p.track(track).clips;
+    let i = clips.iter().position(|c| c.id == id).unwrap_or(0);
+    let end = clips.get(i).map(|c| c.end()).unwrap_or(0.0);
+    clips.get(i + 1).map(|n| n.start.min(end)).unwrap_or(end)
 }
 
 /// Paste at `at`, pushing later material right on every track.
@@ -215,9 +253,42 @@ pub fn is_free(p: &Project, track: TrackRef, a: f64, b: f64) -> bool {
 /// way, a gap the length of the clip opens on every track (so sync holds)
 /// and the clip fills it.
 pub fn add_clip(p: &mut Project, track: TrackRef, mut clip: Clip, at: f64) -> u64 {
-    let at = snap_to_edge(p, track, at);
+    let mut track = track;
+    let mut at = snap_to_edge(p, track, at);
     if !is_free(p, track, at, at + clip.duration) {
-        insert_gap(p, at, clip.duration);
+        if track == TrackRef::Video {
+            insert_gap(p, at, clip.duration);
+        } else {
+            // Labels, music and effects never push the film apart: use a
+            // free neighbouring track, else the first free spot after.
+            let siblings: Vec<TrackRef> = Project::all_tracks()
+                .into_iter()
+                .filter(|t| {
+                    matches!(
+                        (t, track),
+                        (TrackRef::Audio(_), TrackRef::Audio(_))
+                            | (TrackRef::Overlay(_), TrackRef::Overlay(_))
+                    )
+                })
+                .collect();
+            if let Some(t) = siblings
+                .into_iter()
+                .find(|&t| is_free(p, t, at, at + clip.duration))
+            {
+                track = t;
+            } else {
+                while let Some(e) = p
+                    .track(track)
+                    .clips
+                    .iter()
+                    .filter(|c| c.end() > at + EPS && c.start < at + clip.duration - EPS)
+                    .map(|c| c.end())
+                    .reduce(f64::max)
+                {
+                    at = e;
+                }
+            }
+        }
     }
     clip.id = p.new_id();
     clip.start = at;
@@ -231,22 +302,339 @@ pub fn add_clip(p: &mut Project, track: TrackRef, mut clip: Clip, at: f64) -> u6
 /// Change a clip's length from its right edge. Everything after it on every
 /// track moves along, so later sound stays with later pictures.
 pub fn set_duration(p: &mut Project, id: u64, new_len: f64) -> Result<f64, String> {
-    let (old_end, max, start) = match p.find(id) {
-        Some((_, c)) => (c.end(), c.max_duration(), c.start),
+    let (track, old, max, start) = match p.find(id) {
+        Some((t, c)) => (t, c.duration, c.max_duration(), c.start),
         None => return Err(format!("no clip with id {id}")),
     };
-    let len = new_len.clamp(MIN_LEN, max);
-    let delta = (start + len) - old_end;
-    for t in Project::all_tracks() {
-        for c in p.track_mut(t).clips.iter_mut() {
-            if c.id == id {
-                c.duration = len;
-            } else if c.start >= old_end - EPS {
-                c.start += delta;
-            }
-        }
+    if !new_len.is_finite() {
+        return Err("that isn't a length".into());
+    }
+    let mut len = new_len.clamp(MIN_LEN, max.max(MIN_LEN));
+    if track == TrackRef::Video {
+        let from = ripple_point(p, track, id);
+        let others = from.max(start + EPS * 2.0);
+        shift_from(p, others, len - old, id);
+    } else if let Some(next) = p
+        .track(track)
+        .clips
+        .iter()
+        .filter(|c| c.id != id && c.start >= start + old - EPS)
+        .map(|c| c.start)
+        .reduce(f64::min)
+    {
+        // Sound and overlays never move the film: they stop at their neighbour.
+        len = len.min(next - start).max(MIN_LEN);
+    }
+    if let Some((_, c)) = p.find_mut(id) {
+        c.duration = len;
     }
     Ok(len)
+}
+
+/// Trim (or restore) a clip's beginning by `by` timeline seconds. On the
+/// Video track later material closes up; elsewhere the clip's start moves.
+pub fn trim_start(p: &mut Project, id: u64, by: f64) -> Result<(), String> {
+    let (track, c) = p
+        .find(id)
+        .map(|(t, c)| (t, c.clone()))
+        .ok_or(format!("no clip with id {id}"))?;
+    let media = matches!(c.kind, crate::project::ClipKind::Media { .. });
+    let lo = if media {
+        -c.inpoint / c.speed()
+    } else {
+        f64::NEG_INFINITY
+    };
+    let mut by = by.max(lo).min(c.duration - MIN_LEN);
+    if track != TrackRef::Video {
+        let prev_end = p
+            .track(track)
+            .clips
+            .iter()
+            .filter(|o| o.id != id && o.end() <= c.start + EPS)
+            .map(|o| o.end())
+            .fold(0.0, f64::max);
+        by = by.max(prev_end - c.start);
+    }
+    if track == TrackRef::Video {
+        let from = ripple_point(p, track, id);
+        shift_from(p, from.max(c.start + EPS * 2.0), -by, id);
+    }
+    if let Some((_, c)) = p.find_mut(id) {
+        if media {
+            c.inpoint = (c.inpoint + by * c.speed()).max(0.0);
+        }
+        c.duration -= by;
+        if track != TrackRef::Video {
+            c.start += by;
+        }
+    }
+    Ok(())
+}
+
+/// Play a clip faster or slower. The same footage takes more or less time.
+pub fn set_speed(p: &mut Project, id: u64, speed: f64) -> Result<f64, String> {
+    let (track, c) = p
+        .find(id)
+        .map(|(t, c)| (t, c.clone()))
+        .ok_or(format!("no clip with id {id}"))?;
+    if !matches!(c.kind, crate::project::ClipKind::Media { .. }) {
+        return Err("pictures and titles don't have a speed: stretch them instead".into());
+    }
+    if !speed.is_finite() {
+        return Err("that isn't a speed".into());
+    }
+    // Fast enough to leave at least one frame, never less.
+    let speed = speed
+        .min(c.duration * c.speed() / MIN_LEN)
+        .clamp(crate::fx::MIN_SPEED, crate::fx::MAX_SPEED);
+    let len = c.duration * c.speed() / speed;
+    if track == TrackRef::Video {
+        let from = ripple_point(p, track, id);
+        shift_from(p, from.max(c.start + EPS * 2.0), len - c.duration, id);
+    }
+    if let Some((_, c)) = p.find_mut(id) {
+        c.fx.speed = speed;
+        c.duration = len;
+    }
+    // A slowed-down sound may now reach its neighbour: stop there.
+    if track != TrackRef::Video {
+        set_duration(p, id, len)?;
+    }
+    Ok(len)
+}
+
+/// Change the speed of a highlighted stretch of the film.
+pub fn set_speed_range(p: &mut Project, a: f64, b: f64, speed: f64) -> Result<usize, String> {
+    let (a, b) = (a.min(b), a.max(b));
+    split_at(p, a, Scope::One(TrackRef::Video));
+    split_at(p, b, Scope::One(TrackRef::Video));
+    let ids: Vec<u64> = p
+        .video
+        .clips
+        .iter()
+        .filter(|c| c.start >= a - EPS && c.end() <= b + EPS)
+        .filter(|c| matches!(c.kind, crate::project::ClipKind::Media { .. }))
+        .map(|c| c.id)
+        .collect();
+    if ids.is_empty() {
+        return Err("there's no footage in that stretch".into());
+    }
+    for id in &ids {
+        set_speed(p, *id, speed)?;
+    }
+    Ok(ids.len())
+}
+
+/// Bring clip `id` in over the one before it. The two overlap for `secs`,
+/// so everything from this clip on moves earlier by that much.
+pub fn set_transition(
+    p: &mut Project,
+    id: u64,
+    kind: Option<crate::fx::TransitionKind>,
+    secs: f64,
+) -> Result<f64, String> {
+    let i = p
+        .video
+        .clips
+        .iter()
+        .position(|c| c.id == id)
+        .ok_or("transitions go between clips on the Video track")?;
+    if i == 0 {
+        return Err("there's no clip before this one to come in over (use Fade in instead)".into());
+    }
+    let prev = &p.video.clips[i - 1];
+    let cur = &p.video.clips[i];
+    let now = prev.end() - cur.start;
+    if now < -0.05 {
+        return Err("close the gap between the two clips first".into());
+    }
+    // Never more than half of either clip, or two transitions could collide.
+    let want = if kind.is_some() {
+        secs.max(0.1)
+            .min(prev.duration / 2.0)
+            .min(cur.duration / 2.0)
+    } else {
+        0.0
+    };
+    let at = cur.start;
+    shift_from(p, at, now - want, 0);
+    p.video.clips[i].fx.transition = kind;
+    Ok(want)
+}
+
+/// Tidy up after an edit: scenes may only overlap where a transition joins
+/// them, and never by more than half of either one.
+pub fn normalize(p: &mut Project) {
+    p.video.sort();
+    for i in 0..p.video.clips.len() {
+        if i == 0 {
+            p.video.clips[0].fx.transition = None;
+            continue;
+        }
+        let (a, b) = (&p.video.clips[i - 1], &p.video.clips[i]);
+        let over = a.end() - b.start;
+        let most = a.duration.min(b.duration) / 2.0;
+        if over <= 1e-3 {
+            p.video.clips[i].fx.transition = None;
+            if over > 0.0 {
+                shift_from(p, p.video.clips[i].start, over, p.video.clips[i - 1].id);
+            }
+            continue;
+        }
+        if over > most + EPS {
+            let (at, keep) = (b.start, a.id);
+            shift_from(p, at, over - most, keep);
+        }
+        if p.video.clips[i].fx.transition.is_none() {
+            p.video.clips[i].fx.transition = Some(crate::fx::TransitionKind::Crossfade);
+        }
+    }
+}
+
+/// Close every empty space on the Video track.
+pub fn close_gaps(p: &mut Project) -> usize {
+    let mut n = 0;
+    let mut at = 0.0;
+    for i in 0..p.video.clips.len() {
+        let gap = p.video.clips[i].start - at;
+        if gap > 1e-3 {
+            shift_from(p, p.video.clips[i].start, -gap, 0);
+            n += 1;
+        }
+        at = p.video.clips[i].end().max(at);
+    }
+    n
+}
+
+/// Put a scene somewhere else in the order. Labels, sounds and captions
+/// that sit inside a scene travel with it; music running under several
+/// scenes stays where it is.
+pub fn move_scene(p: &mut Project, id: u64, to: f64) -> Result<(), String> {
+    let from = p
+        .video
+        .clips
+        .iter()
+        .position(|c| c.id == id)
+        .ok_or(format!("no scene with id {id}"))?;
+    let mut order: Vec<usize> = (0..p.video.clips.len()).filter(|&i| i != from).collect();
+    let slot = order
+        .iter()
+        .position(|&i| to < p.video.clips[i].start + p.video.clips[i].duration / 2.0)
+        .unwrap_or(order.len());
+    if slot == from {
+        return Ok(());
+    }
+    order.insert(slot, from);
+    let old: Vec<(f64, f64)> = p.video.clips.iter().map(|c| (c.start, c.end())).collect();
+    let gap = |i: usize| {
+        if i == 0 {
+            old[0].0
+        } else {
+            old[i].0 - old[i - 1].1
+        }
+    };
+    let mut start = vec![0.0; old.len()];
+    let mut t = old[0].0;
+    for (k, &i) in order.iter().enumerate() {
+        // A spacing only survives between two scenes that are still neighbours.
+        let kept = k > 0 && order[k - 1] + 1 == i;
+        if kept {
+            t = (t + gap(i)).max(start[order[k - 1]] + MIN_LEN);
+        } else {
+            p.video.clips[i].fx.transition = None;
+        }
+        start[i] = t;
+        t += old[i].1 - old[i].0;
+    }
+    let host = |s: f64, e: f64| {
+        (0..old.len())
+            .rev()
+            .find(|&i| s >= old[i].0 - EPS && s < old[i].1 - EPS && e <= old[i].1 + 0.05)
+    };
+    for tr in Project::all_tracks() {
+        if tr == TrackRef::Video {
+            continue;
+        }
+        for c in p.track_mut(tr).clips.iter_mut() {
+            if let Some(i) = host(c.start, c.end()) {
+                c.start += start[i] - old[i].0;
+            }
+        }
+        p.track_mut(tr).sort();
+    }
+    for c in p.captions.iter_mut() {
+        if let Some(i) = host(c.start, c.end) {
+            let by = start[i] - old[i].0;
+            c.start += by;
+            c.end += by;
+        }
+    }
+    p.captions.sort_by(|a, b| a.start.total_cmp(&b.start));
+    for (i, c) in p.video.clips.iter_mut().enumerate() {
+        c.start = start[i];
+    }
+    p.video.sort();
+    Ok(())
+}
+
+/// Give a clip's own sound its own clip on a sound track.
+pub fn detach_sound(p: &mut Project, id: u64) -> Result<u64, String> {
+    let c = p
+        .find(id)
+        .map(|(_, c)| c.clone())
+        .ok_or(format!("no clip with id {id}"))?;
+    let crate::project::ClipKind::Media {
+        path,
+        has_video: true,
+        has_audio: true,
+        src_duration,
+        ..
+    } = c.kind.clone()
+    else {
+        return Err("this clip has no picture and sound to separate".into());
+    };
+    if c.muted {
+        return Err("this clip's sound is already off".into());
+    }
+    let free = (0..crate::project::MAX_AUDIO_TRACKS as u8)
+        .map(TrackRef::Audio)
+        .find(|&t| is_free(p, t, c.start, c.end()))
+        .ok_or("all four sound tracks are busy here")?;
+    let mut a = c.clone();
+    a.kind = crate::project::ClipKind::Media {
+        path,
+        has_video: false,
+        has_audio: true,
+        src_w: 0,
+        src_h: 0,
+        src_duration,
+    };
+    a.id = p.new_id();
+    let new = a.id;
+    p.track_mut(free).clips.push(a);
+    p.track_mut(free).sort();
+    if let Some((_, c)) = p.find_mut(id) {
+        c.muted = true;
+    }
+    Ok(new)
+}
+
+/// Silence the film's own sound in [a, b) so a new voice can go over it.
+pub fn silence_range(p: &mut Project, a: f64, b: f64) -> usize {
+    let (a, b) = (a.min(b), a.max(b));
+    split_at(p, a, Scope::One(TrackRef::Video));
+    split_at(p, b, Scope::One(TrackRef::Video));
+    let mut n = 0;
+    for c in p
+        .video
+        .clips
+        .iter_mut()
+        .filter(|c| c.start >= a - EPS && c.end() <= b + EPS)
+    {
+        c.muted = true;
+        n += 1;
+    }
+    n
 }
 
 /// Move one clip to a new start (used by audio sync). No ripple.
@@ -259,7 +647,7 @@ pub fn move_clip(p: &mut Project, id: u64, new_start: f64) -> Result<(), String>
         if trim >= c.duration - MIN_LEN {
             return Err("that would move the whole clip before the start".into());
         }
-        c.inpoint += trim;
+        c.inpoint += trim * c.speed();
         c.duration -= trim;
     }
     p.track_mut(t).sort();
@@ -303,6 +691,7 @@ mod tests {
             desqueeze: Default::default(),
             volume: 1.0,
             muted: false,
+            fx: Default::default(),
         }
     }
 
@@ -429,5 +818,262 @@ mod tests {
         let id = p.video.clips[1].id;
         remove_clip(&mut p, id, true).unwrap();
         assert!(close(p.duration(), 4.0));
+    }
+
+    fn film(lens: &[f64]) -> (Project, Vec<u64>) {
+        let mut p = Project::default();
+        let mut at = 0.0;
+        let ids = lens
+            .iter()
+            .map(|&l| {
+                let id = add_clip(&mut p, TrackRef::Video, media(0.0, l), at);
+                at += l;
+                id
+            })
+            .collect();
+        (p, ids)
+    }
+    fn starts(p: &Project) -> Vec<f64> {
+        p.video
+            .clips
+            .iter()
+            .map(|c| (c.start * 1000.0).round() / 1000.0)
+            .collect()
+    }
+
+    #[test]
+    fn trimming_music_or_a_label_never_moves_the_film() {
+        let (mut p, _) = film(&[5.0, 5.0]);
+        let m = add_clip(&mut p, TrackRef::Audio(0), media(0.0, 3.0), 0.0);
+        set_duration(&mut p, m, 1.0).unwrap();
+        assert_eq!(starts(&p), vec![0.0, 5.0]);
+        let l = add_clip(&mut p, TrackRef::Overlay(0), image(3.0), 1.0);
+        let l2 = add_clip(&mut p, TrackRef::Overlay(0), image(3.0), 1.0);
+        assert_eq!(p.find(l).unwrap().0, TrackRef::Overlay(0));
+        assert_eq!(p.find(l2).unwrap().0, TrackRef::Overlay(1));
+        assert_eq!(starts(&p), vec![0.0, 5.0]);
+        // Sound stops at its neighbour instead of running over it.
+        let n = add_clip(&mut p, TrackRef::Audio(0), media(0.0, 2.0), 2.0);
+        assert_eq!(p.find(n).unwrap().0, TrackRef::Audio(0));
+        assert_eq!(set_duration(&mut p, m, 50.0).unwrap(), 2.0);
+    }
+
+    #[test]
+    fn slow_motion_on_a_highlight() {
+        let (mut p, _) = film(&[10.0]);
+        p.captions.push(crate::captions::Caption {
+            start: 8.0,
+            end: 9.0,
+            text: "x".into(),
+        });
+        assert_eq!(set_speed_range(&mut p, 4.0, 6.0, 0.5).unwrap(), 1);
+        let c = &p.video.clips;
+        assert_eq!(starts(&p), vec![0.0, 4.0, 8.0]);
+        assert!(close(c[1].inpoint, 4.0) && close(c[1].duration, 4.0));
+        assert!(close(c[2].inpoint, 6.0) && close(c[2].duration, 4.0));
+        assert!(close(p.captions[0].start, 10.0));
+        // Splitting slowed footage lands on the right frame.
+        split_at(&mut p, 6.0, Scope::All);
+        assert!(close(p.video.clips[2].inpoint, 5.0));
+        // And back again.
+        let ids: Vec<u64> = p.video.clips.iter().map(|c| c.id).collect();
+        for id in ids {
+            set_speed(&mut p, id, 1.0).unwrap();
+        }
+        assert!(close(p.duration(), 10.0));
+    }
+
+    #[test]
+    fn transitions_overlap_and_undo_cleanly() {
+        use crate::fx::TransitionKind::*;
+        let (mut p, ids) = film(&[4.0, 4.0, 1.0]);
+        assert!(set_transition(&mut p, ids[0], Some(Crossfade), 1.0).is_err());
+        assert_eq!(
+            set_transition(&mut p, ids[1], Some(Crossfade), 1.0).unwrap(),
+            1.0
+        );
+        assert_eq!(starts(&p), vec![0.0, 3.0, 7.0]);
+        assert_eq!(
+            set_transition(&mut p, ids[2], Some(Push), 5.0).unwrap(),
+            0.5
+        );
+        assert_eq!(starts(&p), vec![0.0, 3.0, 6.5]);
+        // Changing the length keeps the following clips right behind.
+        set_duration(&mut p, ids[0], 6.0).unwrap();
+        assert_eq!(starts(&p), vec![0.0, 5.0, 8.5]);
+        set_transition(&mut p, ids[1], None, 0.0).unwrap();
+        set_transition(&mut p, ids[2], None, 0.0).unwrap();
+        assert_eq!(starts(&p), vec![0.0, 6.0, 10.0]);
+    }
+
+    #[test]
+    fn rearranging_carries_labels_but_not_music() {
+        let (mut p, ids) = film(&[4.0, 3.0, 2.0]);
+        let label = add_clip(&mut p, TrackRef::Overlay(0), image(1.0), 5.0);
+        let music = add_clip(&mut p, TrackRef::Audio(0), media(0.0, 9.0), 0.0);
+        move_scene(&mut p, ids[1], 0.0).unwrap();
+        let order: Vec<u64> = p.video.clips.iter().map(|c| c.id).collect();
+        assert_eq!(order, vec![ids[1], ids[0], ids[2]]);
+        assert_eq!(starts(&p), vec![0.0, 3.0, 7.0]);
+        assert!(close(p.find(label).unwrap().1.start, 1.0));
+        assert!(close(p.find(music).unwrap().1.start, 0.0));
+        move_scene(&mut p, ids[1], 100.0).unwrap();
+        assert_eq!(p.video.clips[2].id, ids[1]);
+    }
+
+    #[test]
+    fn trimming_the_start() {
+        let (mut p, ids) = film(&[4.0, 4.0]);
+        trim_start(&mut p, ids[0], 1.0).unwrap();
+        assert_eq!(starts(&p), vec![0.0, 3.0]);
+        assert!(close(p.video.clips[0].inpoint, 1.0));
+        trim_start(&mut p, ids[0], -99.0).unwrap();
+        assert!(close(p.video.clips[0].inpoint, 0.0) && close(p.video.clips[1].start, 4.0));
+        let a = add_clip(&mut p, TrackRef::Audio(0), media(0.0, 4.0), 2.0);
+        trim_start(&mut p, a, 1.0).unwrap();
+        assert!(close(p.find(a).unwrap().1.start, 3.0));
+        assert_eq!(starts(&p), vec![0.0, 4.0]);
+    }
+
+    #[test]
+    fn gaps_and_sound() {
+        let (mut p, ids) = film(&[4.0, 4.0]);
+        remove_clip(&mut p, ids[0], false).unwrap();
+        assert_eq!(close_gaps(&mut p), 1);
+        assert_eq!(starts(&p), vec![0.0]);
+        let a = detach_sound(&mut p, ids[1]).unwrap();
+        assert!(p.video.clips[0].muted);
+        assert!(!p.find(a).unwrap().1.muted);
+        assert!(detach_sound(&mut p, ids[1]).is_err());
+        assert_eq!(silence_range(&mut p, 1.0, 2.0), 1);
+    }
+
+    /// Thousands of random edits: nothing may panic, go negative, lose its
+    /// source range, share an id, or fail to save and load.
+    #[test]
+    fn random_edits_never_break_the_project() {
+        let mut r: u64 = 0x9E3779B97F4A7C15;
+        let mut next = |n: u64| {
+            r ^= r << 13;
+            r ^= r >> 7;
+            r ^= r << 17;
+            r % n
+        };
+        for _ in 0..60 {
+            let (mut p, _) = film(&[4.0, 3.0, 6.0]);
+            let mut cb = Clipboard::default();
+            for step in 0..60 {
+                let d = p.duration().max(1.0);
+                let a = next(1000) as f64 / 1000.0 * d;
+                let b = next(1000) as f64 / 1000.0 * d;
+                let tracks = Project::all_tracks();
+                let tr = tracks[next(tracks.len() as u64) as usize];
+                let ids: Vec<u64> = tracks
+                    .iter()
+                    .flat_map(|&t| p.track(t).clips.iter().map(|c| c.id))
+                    .collect();
+                let id = if ids.is_empty() {
+                    0
+                } else {
+                    ids[next(ids.len() as u64) as usize]
+                };
+                let what = next(17);
+                match what {
+                    0 => {
+                        cb = delete_range(
+                            &mut p,
+                            a,
+                            b,
+                            if next(2) == 0 {
+                                Scope::All
+                            } else {
+                                Scope::One(tr)
+                            },
+                        )
+                    }
+                    1 => cb = copy_range(&p, a, b, Scope::All),
+                    2 if p.duration() < 200.0 => {
+                        paste(&mut p, &cb, a);
+                    }
+                    3 => split_at(&mut p, a, Scope::All),
+                    4 => {
+                        add_clip(&mut p, tr, media(0.0, 0.5 + b.min(8.0)), a);
+                    }
+                    5 => {
+                        add_clip(&mut p, tr, image(1.0 + b.min(5.0)), a);
+                    }
+                    6 => {
+                        let _ = set_duration(&mut p, id, b);
+                    }
+                    7 => {
+                        let _ = trim_start(&mut p, id, a - b);
+                    }
+                    8 => {
+                        let _ = set_speed(&mut p, id, 0.05 + b);
+                    }
+                    9 => {
+                        let _ = set_speed_range(&mut p, a, b, 0.5);
+                    }
+                    10 | 11 => {
+                        let k = crate::fx::TransitionKind::ALL[next(6) as usize];
+                        let _ = set_transition(
+                            &mut p,
+                            id,
+                            if next(3) > 0 { Some(k) } else { None },
+                            1.0,
+                        );
+                    }
+                    12 => {
+                        close_gaps(&mut p);
+                    }
+                    13 | 14 => {
+                        let _ = move_scene(&mut p, id, a);
+                    }
+                    15 => {
+                        let _ = detach_sound(&mut p, id);
+                    }
+                    _ => {
+                        let _ = move_clip(&mut p, id, a - 1.0);
+                    }
+                }
+                normalize(&mut p);
+                for w in p.video.clips.windows(2) {
+                    let over = w[0].end() - w[1].start;
+                    assert!(
+                        over <= w[0].duration.min(w[1].duration) / 2.0 + 1e-3,
+                        "op {what} step {step}: overlap {over}"
+                    );
+                }
+                let mut seen = std::collections::HashSet::new();
+                for t in Project::all_tracks() {
+                    for c in &p.track(t).clips {
+                        assert!(
+                            c.start.is_finite() && c.start >= -1e-6,
+                            "op {what} step {step}: start {}",
+                            c.start
+                        );
+                        assert!(
+                            c.duration >= MIN_LEN - 1e-6 && c.duration.is_finite(),
+                            "op {what}: length {}",
+                            c.duration
+                        );
+                        assert!(c.id != 0 && seen.insert(c.id), "op {what}: id {}", c.id);
+                        if let ClipKind::Media { src_duration, .. } = c.kind {
+                            assert!(c.inpoint >= -1e-6, "op {what}: inpoint {}", c.inpoint);
+                            assert!(
+                                c.inpoint + c.duration * c.speed() <= src_duration + 1e-3,
+                                "op {what}: past the end of the file"
+                            );
+                        }
+                    }
+                }
+                assert!(p
+                    .captions
+                    .iter()
+                    .all(|c| c.start >= 0.0 && c.end >= c.start));
+            }
+            let s = serde_json::to_string(&p).unwrap();
+            serde_json::from_str::<Project>(&s).unwrap();
+        }
     }
 }
