@@ -618,8 +618,6 @@ dependencies = [
 [[package]]
 name = "gst-plugin-gtk4"
 version = "0.15.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d22a27972c25e706b428e78356458446314c70eb31aef07d4a32b843a6dea94"
 dependencies = [
  "async-channel",
  "gdk4-wayland",

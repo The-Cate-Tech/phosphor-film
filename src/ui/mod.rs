@@ -97,6 +97,8 @@ pub struct Widgets {
     pub title: adw::WindowTitle,
     pub toasts: adw::ToastOverlay,
     pub picture: gtk::Picture,
+    /// The last frame, shown under the picture while an edit is applied.
+    pub still: gtk::Picture,
     pub timeline: gtk::DrawingArea,
     pub hscroll: gtk::Adjustment,
     pub timecode: gtk::Label,
@@ -118,6 +120,9 @@ pub struct App {
     pub rebuild_pending: Cell<Option<glib::SourceId>>,
     pub export_job: RefCell<Option<Engine>>,
     pub export_cancel: Cell<bool>,
+    /// Files GES has open, and those it's opening now.
+    assets: RefCell<std::collections::HashSet<String>>,
+    asset_wait: RefCell<std::collections::HashSet<String>>,
     last_say: RefCell<Option<adw::Toast>>,
     /// Which settings groups are folded open in the right-hand panel.
     pub open_groups: RefCell<std::collections::HashSet<String>>,
@@ -190,6 +195,8 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         export_job: RefCell::new(None),
         export_cancel: Cell::new(false),
         last_say: RefCell::new(None),
+        assets: Default::default(),
+        asset_wait: Default::default(),
         open_groups: RefCell::new(["look", "speed"].map(String::from).into()),
         tools: Default::default(),
         session: crate::autosave::Session::start(&crate::autosave::dir()).ok(),
@@ -263,7 +270,10 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     let guides = gtk::DrawingArea::new();
     guides.set_can_target(false);
     let overlay = gtk::Overlay::new();
-    overlay.set_child(Some(&picture));
+    let still = gtk::Picture::new();
+    still.set_content_fit(gtk::ContentFit::Contain);
+    overlay.set_child(Some(&still));
+    overlay.add_overlay(&picture);
     overlay.add_overlay(&guides);
     overlay.set_vexpand(true);
     let squeezed_b = gtk::ToggleButton::with_label("As recorded");
@@ -420,6 +430,7 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         title,
         toasts,
         picture,
+        still,
         timeline: timeline.clone(),
         hscroll: hscroll.clone(),
         timecode,
@@ -526,19 +537,6 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         a.tick();
         glib::ControlFlow::Continue
     });
-    let a = app.clone();
-    if let Some(bus) = app.engine.borrow().pipeline.bus() {
-        let _watch = bus.add_watch_local(move |_, msg| {
-            if let gst::MessageView::Error(e) = msg.view() {
-                a.toast(&format!("Playback problem: {}", e.error()));
-                eprintln!("phosphor-film: {:?}", e.debug());
-            }
-            glib::ControlFlow::Continue
-        });
-        // Keep the watch alive for the window's lifetime.
-        unsafe { window.set_data("bus-watch", _watch) };
-    }
-
     if app.state.borrow().settings.allow_control {
         app.set_control(true);
     }
@@ -918,6 +916,8 @@ impl App {
                     s.selected_clip = None;
                 }
             }
+            // The film may have got shorter than where we were.
+            s.playhead = s.playhead.min(s.project.duration());
         }
         self.rebuild_now();
         self.refresh_all();
@@ -1331,11 +1331,47 @@ impl App {
         (w.max(2), h - h % 2)
     }
 
+    /// Have GES open every file the film uses, in the background. True when
+    /// they're all in its cache.
+    ///
+    /// Asked for a file it hasn't seen, GES runs the app's whole event loop
+    /// inside that call until the file is read. A click or a finished job
+    /// arriving in there would edit the film in the middle of a rebuild.
+    fn assets_ready(self: &Rc<Self>, p: &Project) -> bool {
+        let mut ready = true;
+        for f in crate::export::sources(p) {
+            let uri = crate::media::to_uri(&f);
+            if self.assets.borrow().contains(&uri) {
+                continue;
+            }
+            ready = false;
+            if !self.asset_wait.borrow_mut().insert(uri.clone()) {
+                continue;
+            }
+            let a = self.clone();
+            let u = uri.clone();
+            ges::UriClipAsset::new(&uri, gio::Cancellable::NONE, move |r| {
+                a.asset_wait.borrow_mut().remove(&u);
+                a.assets.borrow_mut().insert(u.clone());
+                if r.is_err() {
+                    a.engine.borrow_mut().bad.insert(u);
+                }
+                if a.asset_wait.borrow().is_empty() {
+                    a.schedule_rebuild_in(1);
+                }
+            });
+        }
+        ready
+    }
+
     pub fn rebuild_now(self: &Rc<Self>) {
         if let Some(id) = self.rebuild_pending.take() {
             id.remove();
         }
         let project = self.view_project();
+        if !self.assets_ready(&project) {
+            return; // called again when the files are open
+        }
         let (w, h) = self.preview_size_for(&project);
         let (fps_num, fps_den, playhead) = (
             project.canvas.fps_num,
@@ -1344,9 +1380,20 @@ impl App {
         );
         let playing = self.engine.borrow().is_playing();
         {
+            // Stopping empties the viewer for a moment: leave the last frame
+            // underneath so it doesn't blink.
+            if let Some(w) = self.w.get() {
+                if let Some(p) = w.picture.paintable() {
+                    let (pw, ph) = (p.intrinsic_width() as f64, p.intrinsic_height() as f64);
+                    if pw > 0.0 && ph > 0.0 {
+                        let sn = gtk::Snapshot::new();
+                        p.snapshot(&sn, pw, ph);
+                        w.still.set_paintable(sn.to_paintable(None).as_ref());
+                    }
+                }
+            }
             let mut e = self.engine.borrow_mut();
-            let _ = e.pipeline.set_state(gst::State::Paused);
-            e.set_output(w, h, fps_num, fps_den);
+            e.resize_next(w, h, fps_num, fps_den);
             if let Err(err) = e.rebuild(&project) {
                 drop(e);
                 self.toast(&format!("Preview problem: {err}"));
@@ -1354,6 +1401,7 @@ impl App {
             }
         }
         let e = self.engine.borrow();
+        let _ = e.pipeline.set_state(gst::State::Paused);
         let _ = e.pipeline.state(gst::ClockTime::from_mseconds(500));
         e.seek(playhead, true);
         if playing {
@@ -1366,11 +1414,15 @@ impl App {
     }
 
     pub fn schedule_rebuild(self: &Rc<Self>) {
+        self.schedule_rebuild_in(180)
+    }
+
+    fn schedule_rebuild_in(self: &Rc<Self>, ms: u64) {
         if let Some(id) = self.rebuild_pending.take() {
             id.remove();
         }
         let a = self.clone();
-        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(180), move || {
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
             a.rebuild_pending.set(None);
             a.rebuild_now();
         });
@@ -1445,6 +1497,14 @@ impl App {
         for r in reqs {
             let reply = self.run_command(r.command);
             let _ = r.reply.send(reply);
+        }
+        // Playback problems (each rebuild has a bus of its own, so read it here).
+        let bus = self.engine.borrow().pipeline.bus();
+        while let Some(m) = bus.as_ref().and_then(|b| b.pop()) {
+            if let gst::MessageView::Error(e) = m.view() {
+                self.toast(&format!("Playback problem: {}", e.error()));
+                eprintln!("phosphor-film: {:?}", e.debug());
+            }
         }
         // Playhead.
         let playing = self.engine.borrow().is_playing();
@@ -1695,6 +1755,10 @@ impl App {
     }
 
     pub fn load_project(self: &Rc<Self>, p: Project, path: Option<PathBuf>, dirty: bool) {
+        // Files that were missing before may be back.
+        for u in self.engine.borrow_mut().bad.drain() {
+            self.assets.borrow_mut().remove(&u);
+        }
         {
             let mut s = self.state.borrow_mut();
             s.project = p;

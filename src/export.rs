@@ -654,9 +654,19 @@ pub fn sources(p: &crate::project::Project) -> Vec<std::path::PathBuf> {
     Project::all_tracks()
         .into_iter()
         .flat_map(|t| p.track(t).clips.iter())
-        .filter_map(|c| match &c.kind {
-            ClipKind::Media { path, .. } | ClipKind::Image { path, .. } => Some(path.into()),
-            _ => None,
+        .flat_map(|c| {
+            let own = match &c.kind {
+                ClipKind::Media { path, .. } | ClipKind::Image { path, .. } => Some(path.into()),
+                _ => None,
+            };
+            let behind = match c.fx.background.as_ref().map(|b| &b.what) {
+                Some(
+                    crate::fx::Behind::Picture { path, .. }
+                    | crate::fx::Behind::Video { path, .. },
+                ) => Some(path.into()),
+                _ => None,
+            };
+            own.into_iter().chain(behind)
         })
         .collect()
 }

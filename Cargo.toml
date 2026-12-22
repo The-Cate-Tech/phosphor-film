@@ -40,3 +40,7 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# One-line fix for a freeze: third_party/gst-plugin-gtk4/PATCH.md
+[patch.crates-io]
+gst-plugin-gtk4 = { path = "third_party/gst-plugin-gtk4" }

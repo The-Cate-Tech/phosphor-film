@@ -263,6 +263,20 @@ pub fn proposable(name: &str) -> bool {
 }
 
 impl Command {
+    /// `describe`, with the clips called by name instead of number.
+    pub fn describe_for(&self, p: &crate::project::Project) -> String {
+        let s = self.describe();
+        for word in ["clip ", "scene ", "title "] {
+            let Some(i) = s.find(word) else { continue };
+            let at = i + word.len();
+            let n: String = s[at..].chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Some((_, c)) = n.parse().ok().and_then(|id| p.find(id)) {
+                return format!("{}“{}”{}", &s[..i], c.name(), &s[at + n.len()..]);
+            }
+        }
+        s
+    }
+
     /// What it will do, in words, for the assistant's Apply list.
     pub fn describe(&self) -> String {
         use Command::*;
@@ -980,6 +994,18 @@ mod tests {
                 .2;
             assert_ne!(parse(ex).unwrap().describe(), "Something else", "{name}");
         }
+        let mut p = crate::project::Project::default();
+        let c = crate::project::Clip::new(
+            crate::project::ClipKind::Title(crate::titles::TitleSpec {
+                text: "Hi".into(),
+                ..Default::default()
+            }),
+            0.0,
+            3.0,
+        );
+        let id = crate::edit::add_clip(&mut p, TrackRef::Video, c, 0.0);
+        let v = parse(&format!(r#"{{"cmd":"volume","id":{id},"volume":1.5}}"#)).unwrap();
+        assert_eq!(v.describe_for(&p), "Volume of “Hi” to 150%");
         for bad in ["export", "save", "open", "add_media", "lut", "undo"] {
             assert!(!proposable(bad), "{bad}");
         }
