@@ -661,8 +661,7 @@ pub fn sources(p: &crate::project::Project) -> Vec<std::path::PathBuf> {
             };
             let behind = match c.fx.background.as_ref().map(|b| &b.what) {
                 Some(
-                    crate::fx::Behind::Picture { path, .. }
-                    | crate::fx::Behind::Video { path, .. },
+                    crate::fx::Behind::Picture { path, .. } | crate::fx::Behind::Video { path, .. },
                 ) => Some(path.into()),
                 _ => None,
             };

@@ -1021,11 +1021,11 @@ fn anamorphic_section(
     let presets = desqueeze::preset_factors(d.lens_coverage);
     let mut items: Vec<String> = vec!["Off (spherical lens)".into()];
     items.extend(presets.iter().map(|f| format!("{f:.2}x")));
-    let lenses = app.state.borrow().settings.lenses.clone();
+    let lenses = app.lenses();
     items.extend(
         lenses
             .iter()
-            .map(|l| format!("My lens: {} ({:.2}x)", l.name, l.factor)),
+            .map(|l| format!("{} · {:.2}x", l.name, l.factor)),
     );
     let sel = if d.factor <= 1.0 {
         0

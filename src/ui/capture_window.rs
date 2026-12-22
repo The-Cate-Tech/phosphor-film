@@ -292,7 +292,7 @@ fn fill_lenses(app: &Rc<App>, w: &Win) {
         names.push(format!("Project lens ({:.2}x)", l.factor));
         opts.push(l.clone());
     }
-    for l in app.state.borrow().settings.lenses.iter() {
+    for l in app.lenses().iter() {
         names.push(format!("{} ({:.2}x)", l.name, l.factor));
         opts.push(l.to_desqueeze(l.coverage));
     }

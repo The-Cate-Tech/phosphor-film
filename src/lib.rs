@@ -28,6 +28,7 @@ pub mod narration;
 pub mod project;
 pub mod settings;
 pub mod speedelement;
+pub mod stills;
 pub mod theme;
 pub mod timeline;
 pub mod titles;

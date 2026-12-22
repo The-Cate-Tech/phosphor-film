@@ -489,6 +489,54 @@ pub fn normalize(p: &mut Project) {
             p.video.clips[i].fx.transition = Some(crate::fx::TransitionKind::Crossfade);
         }
     }
+    for t in Project::all_tracks() {
+        if t != TrackRef::Video {
+            separate(p, t);
+        }
+    }
+}
+
+/// Closing up scenes can pull a later sound or label onto one that is still
+/// going. It moves to a free lane of the same sort; if there is none, the
+/// earlier one ends where it begins.
+fn separate(p: &mut Project, t: TrackRef) {
+    p.track_mut(t).sort();
+    let mut i = 1;
+    while i < p.track(t).clips.len() {
+        let (a, b) = (&p.track(t).clips[i - 1], &p.track(t).clips[i]);
+        let (a_start, b_start, b_end) = (a.start, b.start, b.end());
+        if a.end() <= b_start + EPS {
+            // A hair's overlap from rounding still upsets the engine.
+            if a.end() > b_start {
+                let len = b_start - a_start;
+                p.track_mut(t).clips[i - 1].duration = len.max(MIN_LEN);
+            }
+            i += 1;
+            continue;
+        }
+        let same_sort = |x: TrackRef| {
+            matches!(
+                (x, t),
+                (TrackRef::Audio(_), TrackRef::Audio(_))
+                    | (TrackRef::Overlay(_), TrackRef::Overlay(_))
+            )
+        };
+        let free = Project::all_tracks()
+            .into_iter()
+            .find(|&x| x != t && same_sort(x) && is_free(p, x, b_start, b_end));
+        if let Some(x) = free {
+            let c = p.track_mut(t).clips.remove(i);
+            p.track_mut(x).clips.push(c);
+            p.track_mut(x).sort();
+        } else if b_start - a_start >= MIN_LEN {
+            p.track_mut(t).clips[i - 1].duration = b_start - a_start;
+            i += 1;
+        } else {
+            let end = p.track(t).clips[i - 1].end();
+            p.track_mut(t).clips[i].start = end;
+            p.track_mut(t).sort();
+        }
+    }
 }
 
 /// Close every empty space on the Video track.
@@ -1148,6 +1196,15 @@ mod tests {
                 }
                 let mut seen = std::collections::HashSet::new();
                 for t in Project::all_tracks() {
+                    if t != TrackRef::Video {
+                        for w in p.track(t).clips.windows(2) {
+                            assert!(
+                                w[0].end() <= w[1].start + 1e-9,
+                                "op {what} step {step}: two clips at once on {}",
+                                t.label()
+                            );
+                        }
+                    }
                     for c in &p.track(t).clips {
                         assert!(
                             c.start.is_finite() && c.start >= -1e-6,
