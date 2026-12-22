@@ -12,6 +12,7 @@ cd "$(dirname "$0")/.."
 . /etc/os-release
 case " $ID $ID_LIKE " in *" rhel "*|*" fedora "*) ;; *) echo "This is for Rocky, RHEL and Fedora" >&2; exit 1 ;; esac
 sudo=sudo; [ "$(id -u)" = 0 ] && sudo=
+v="$(grep -m1 ^version Cargo.toml | cut -d\" -f2)"
 bash build-aux/make-tarballs.sh
 if [ -z "${SKIP_DEPS:-}" ]; then
   $sudo dnf install -y epel-release dnf-plugins-core rpm-build || true
@@ -20,10 +21,10 @@ if [ -z "${SKIP_DEPS:-}" ]; then
 fi
 top="$PWD/dist/rpmbuild"
 rpmbuild -ba --define "_topdir $top" --define "_sourcedir $PWD/dist" build-aux/rpm/phosphor-film.spec
-cp "$top"/RPMS/x86_64/phosphor-film-*.rpm "$top"/SRPMS/phosphor-film-*.rpm dist/
+cp "$top"/RPMS/x86_64/phosphor-film-"$v"*.rpm "$top"/SRPMS/phosphor-film-"$v"*.rpm dist/
 # The AppImage uses the binary and the GES that were just built and tested.
 b="$(echo "$top"/BUILD/phosphor-film-*/phosphor-film-*-src "$top"/BUILD/phosphor-film-*-src | tr ' ' '\n' | grep -v '\*' | head -1)"
 GES_DIR="$(find "$top/BUILD" -type d -path '*ges-stage*/phosphor-film' | head -1)" \
   FILM_BIN="$b/target/release/phosphor-film" bash build-aux/appimage/build-appimage.sh
-( cd dist && sha256sum phosphor-film-*.rpm Phosphor-Film-*.AppImage phosphor-film-*.tar.gz gst-editing-services-*.tar.xz > SHA256SUMS )
+( cd dist && sha256sum phosphor-film-"$v"*.rpm Phosphor-Film-"$v"-*.AppImage phosphor-film-"$v"*.tar.gz gst-editing-services-*.tar.xz > SHA256SUMS )
 ls -la dist
