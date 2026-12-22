@@ -1,6 +1,58 @@
 # Testing
 
-@@NEW@@
+Two parts: what was really run for 0.2.0, and what still needs a person at
+the machine. Nothing here is a guess; untested things are listed as untested.
+
+# 0.2 record (2026-12-22)
+
+## Where
+| System | What was run |
+|---|---|
+| Rocky Linux 10 container (GStreamer 1.26.7, gst-libav 1.24) | Offline RPM build with every test; install on a bare system without EPEL; Film's own codec instructions followed word for word; an export; the window under Wayland (Weston, no GPU) |
+| Ubuntu 24.04 (GStreamer 1.24.2) | Every test; the window driven with a real mouse and keyboard; stress runs |
+
+RHEL 10 itself was not run: Rocky is built to match it. Fedora, Debian, Arch
+and the Flatpak were last run for 0.1.1, not for 0.2 (docs/ROADMAP.md).
+
+## Automated: `cargo test`
+| Suite | Checks | Tests |
+|---|---|---|
+| library | edits (3,600 random ones too), captions, looks, lenses, export plans, project files | 121 |
+| `look` | exports a film and looks at its pictures and sound: cuts, transitions, speed, green screen, titles, captions, crop, shapes, dubbing, exact frames, another frame rate | 13 |
+| `exports` | MP4, AVI, GIF, sound only; sizes; stopping; never overwriting a source | 3 |
+| `engine`, `capture` | clap sync, desqueeze, keep recorded pixels, recording | 7 |
+| `ears`, `brain`, `raw` | captions, assistant and RAW stills. Skip themselves unless given a model or files | 3 |
+
+The last three were run with real ones on Ubuntu: faster-whisper and
+whisper.cpp, Qwen 2.5 0.5B, and RW2 files from an S5II, S5IIX and S1II plus
+Sony, Canon and Fuji RAW. An old Olympus ORF and a Nokia DNG hold no picture
+Film can use, and it says so.
+
+## By hand, in the window
+Trim, drag, split, range speed, typing titles, green screen, Shorts, captions,
+assistant (apply, undo), sounds, export, several sizes at once, Stop, `.srt`
+file, save question, recovery after a kill, F10.
+
+## Stress
+Random edits sent while playing, 200 to 350 at a time, with several different
+seeds. Found three separate crashes and freezes; after the fixes, none.
+The 95-scene film one run left behind was then exported: 2,564 pictures, all
+evenly spaced, and no black frame outside a black title card.
+
+## Not tested yet: please try these on real hardware
+- [ ] NVIDIA: preview smoothness, NVDEC on 4:2:2 10-bit, NVENC exports, the GPU grade
+- [ ] Real S5II / S5IIX files: 6K open gate, 5.9K, ALL-I, ProRes from an SSD, a long clip
+- [ ] A real V-Log clip with your LUT and a Sirui desqueeze next to a known-good result
+- [ ] A microphone: narration and dubbing, and that it lands in time
+- [ ] The EZCAP card with live desqueeze
+- [ ] An export of 30 minutes or more
+- [ ] A Blu-ray export burned and played in a player
+- [ ] GNOME and KDE on Rocky: file dialogs, dragging files in, fractional scaling
+- [ ] A larger GGUF with the assistant; captions on real, noisy speech
+
+If something breaks: menu, Codecs (or `phosphor-film --check-codecs`), and run
+it from a terminal to see what it says.
+
 # 0.1 record
 
 ## Automated (2026-12-19)
