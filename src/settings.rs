@@ -23,6 +23,15 @@ pub struct Settings {
     /// "My lenses" for anamorphic desqueeze.
     pub lenses: Vec<Lens>,
     pub last_dir: Option<String>,
+    pub last_export_dir: Option<String>,
+    /// Save a named project by itself while you work.
+    pub autosave: bool,
+    pub music_dir: Option<String>,
+    pub effects_dir: Option<String>,
+    pub backgrounds_dir: Option<String>,
+    /// Chat model (GGUF) and speech model picked last time.
+    pub chat_model: Option<String>,
+    pub speech_model: Option<String>,
     pub recent: Vec<String>,
     /// The first-run notice about codecs has been shown.
     pub seen_codec_notice: bool,
@@ -38,6 +47,13 @@ impl Default for Settings {
             allow_control: false,
             lenses: Vec::new(),
             last_dir: None,
+            last_export_dir: None,
+            autosave: true,
+            music_dir: None,
+            effects_dir: None,
+            backgrounds_dir: None,
+            chat_model: None,
+            speech_model: None,
             recent: Vec::new(),
             seen_codec_notice: false,
         }

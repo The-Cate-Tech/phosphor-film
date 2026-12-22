@@ -4,11 +4,13 @@
 //!
 //! Mouse:
 //!   * click or drag on the ruler: scrub (the GPU preview follows)
-//!   * drag across lanes: choose a range (then Cut / Copy / Delete / Paste)
+//!   * drag across lanes: choose a range (then Cut / Copy / Delete, or
+//!     right-click it for speed, dubbing and more)
 //!   * click a clip: select it (its settings open on the right)
-//!   * drag a picture's or title's right edge: stretch how long it shows
+//!   * drag a selected clip: move it; scenes change places
+//!   * drag either end of a clip: trim it, or stretch a picture or title
 //!   * right-click empty space: "Add clip/image…" (a gap opens and fills)
-//!   * drop files from the file manager onto a lane
+//!   * drop files, or a text from the Text panel, onto a lane
 //!   * scroll: move along; Ctrl+scroll: zoom
 
 use super::{App, Selection};
@@ -18,28 +20,59 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
 
 pub const LABEL_W: f64 = 96.0;
-pub const RULER_H: f64 = 28.0;
+pub const RULER_H: f64 = 26.0;
 const HANDLE: f64 = 8.0;
 
-fn lanes() -> Vec<(TrackRef, f64)> {
-    let mut v = vec![(TrackRef::Video, 72.0)];
-    for i in 0..crate::project::MAX_AUDIO_TRACKS as u8 {
-        v.push((TrackRef::Audio(i), 44.0));
+/// The lanes in use, top to bottom, plus one spare of each sort so there is
+/// always somewhere to drop the next thing.
+fn lanes(p: &Project) -> Vec<(TrackRef, f64)> {
+    let used = |t: TrackRef| !p.track(t).clips.is_empty();
+    let mut v = Vec::new();
+    for i in (0..crate::project::MAX_OVERLAYS as u8).rev() {
+        if i == 0 || used(TrackRef::Overlay(i)) || used(TrackRef::Overlay(i - 1)) {
+            v.push((TrackRef::Overlay(i), 34.0));
+        }
     }
-    v.push((TrackRef::Narration, 54.0));
+    v.push((TrackRef::Video, 62.0));
+    let n = crate::project::MAX_AUDIO_TRACKS as u8;
+    let last = (0..n).rev().find(|&i| used(TrackRef::Audio(i)));
+    let show = last.map(|i| (i + 2).min(n)).unwrap_or(1).max(2);
+    for i in 0..show {
+        v.push((TrackRef::Audio(i), 38.0));
+    }
+    v.push((TrackRef::Narration, 44.0));
     v
 }
 
-pub fn total_height() -> f64 {
-    RULER_H + lanes().iter().map(|l| l.1).sum::<f64>()
+const CAPTION_H: f64 = 26.0;
+
+fn lanes_top(p: &Project) -> f64 {
+    RULER_H
+        + if p.captions.is_empty() {
+            0.0
+        } else {
+            CAPTION_H
+        }
 }
 
-fn lane_rect(t: TrackRef) -> (f64, f64) {
-    let mut y = RULER_H;
-    for (lt, h) in lanes() {
+pub fn total_height(p: &Project) -> f64 {
+    lanes_top(p) + lanes(p).iter().map(|l| l.1).sum::<f64>()
+}
+
+/// Make room for the lanes the film has now.
+pub fn resize(app: &App) {
+    let h = total_height(&app.state.borrow().project) as i32;
+    let area = &app.w().timeline;
+    if area.content_height() != h {
+        area.set_content_height(h);
+    }
+}
+
+fn lane_rect(p: &Project, t: TrackRef) -> (f64, f64) {
+    let mut y = lanes_top(p);
+    for (lt, h) in lanes(p) {
         if lt == t {
             return (y, h);
         }
@@ -48,18 +81,22 @@ fn lane_rect(t: TrackRef) -> (f64, f64) {
     (y, 0.0)
 }
 
-fn lane_at(y: f64) -> Option<TrackRef> {
-    if y < RULER_H {
+fn lane_at(p: &Project, y: f64) -> Option<TrackRef> {
+    let mut top = lanes_top(p);
+    if y < top {
         return None;
     }
-    let mut top = RULER_H;
-    for (t, h) in lanes() {
-        if y >= top && y < top + h {
+    for (t, h) in lanes(p) {
+        if y < top + h {
             return Some(t);
         }
         top += h;
     }
     None
+}
+
+fn lane_under(app: &App, y: f64) -> Option<TrackRef> {
+    lane_at(&app.state.borrow().project, y)
 }
 
 struct View {
@@ -92,35 +129,90 @@ fn clip_at(p: &Project, lane: TrackRef, t: f64) -> Option<Clip> {
         .cloned()
 }
 
-/// Is (x, y) on the stretch handle of a picture/title? Returns the clip.
-fn handle_at(app: &App, x: f64, y: f64) -> Option<Clip> {
-    let lane = lane_at(y)?;
-    if lane != TrackRef::Video {
-        return None;
-    }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edge {
+    Start,
+    End,
+}
+
+/// Is (x, y) on the end of a clip? Between two touching clips the pointer's
+/// own side decides.
+fn handle_at(app: &App, x: f64, y: f64) -> Option<(Clip, Edge)> {
     let v = view(app);
     let s = app.state.borrow();
-    s.project
-        .video
-        .clips
-        .iter()
-        .find(|c| (c.is_image() || c.is_title()) && (v.x(c.end()) - x).abs() <= HANDLE)
-        .cloned()
+    let lane = lane_at(&s.project, y)?;
+    let mut best: Option<(f64, Clip, Edge)> = None;
+    for c in &s.project.track(lane).clips {
+        let (x0, x1) = (v.x(c.start), v.x(c.end()));
+        // Short clips keep a middle to grab.
+        let reach = HANDLE.min((x1 - x0) / 4.0);
+        for (ex, e, inside) in [(x0, Edge::Start, x >= x0), (x1, Edge::End, x <= x1)] {
+            let d = (ex - x).abs();
+            let reach = if inside { reach } else { 3.0 };
+            if d <= reach
+                && best
+                    .as_ref()
+                    .is_none_or(|b| d < b.0 || (d == b.0 && inside))
+            {
+                best = Some((d, c.clone(), e));
+            }
+        }
+    }
+    best.map(|(_, c, e)| (c, e))
+}
+
+/// Pull a time onto the nearest clip edge or the playhead if it's within a
+/// few pixels.
+fn snap(app: &App, t: f64, ignore: Option<u64>) -> f64 {
+    let s = app.state.borrow();
+    let reach = 8.0 / s.pps;
+    let mut best = s.project.canvas.snap(t);
+    let mut near = reach;
+    let mut consider = |x: f64| {
+        if (x - t).abs() < near {
+            near = (x - t).abs();
+            best = x;
+        }
+    };
+    consider(0.0);
+    consider(s.playhead);
+    for l in Project::all_tracks() {
+        for c in &s.project.track(l).clips {
+            if Some(c.id) != ignore {
+                consider(c.start);
+                consider(c.end());
+            }
+        }
+    }
+    best.max(0.0)
 }
 
 #[derive(Clone)]
 enum Drag {
     None,
     Scrub,
-    Stretch {
+    Trim {
+        clip: Box<Clip>,
+        edge: Edge,
+    },
+    Move {
         id: u64,
-        start: f64,
+        /// Where in the clip it was picked up, seconds.
+        grip: f64,
+        x0: f64,
     },
     Select {
         x0: f64,
-        y0: f64,
         lane: Option<TrackRef>,
     },
+}
+
+/// A clip being moved, drawn as an outline until it's let go.
+#[derive(Clone, Copy, Debug)]
+pub struct Ghost {
+    pub id: u64,
+    pub lane: TrackRef,
+    pub start: f64,
 }
 
 pub fn attach(app: &Rc<App>) {
@@ -140,20 +232,26 @@ pub fn attach(app: &Rc<App>) {
         let ds = drag_state.clone();
         drag.connect_drag_begin(move |g, x, y| {
             a.w().timeline.grab_focus();
+            let v = view(&a);
             let mode = if y < RULER_H {
-                let t = view(&a).t(x);
-                a.seek(t, false);
+                a.seek(v.t(x), false);
                 Drag::Scrub
-            } else if let Some(c) = handle_at(&a, x, y) {
-                Drag::Stretch {
-                    id: c.id,
-                    start: c.start,
+            } else if let Some((c, edge)) = handle_at(&a, x, y) {
+                Drag::Trim {
+                    clip: Box::new(c),
+                    edge,
                 }
             } else {
-                Drag::Select {
-                    x0: x,
-                    y0: y,
-                    lane: lane_at(y),
+                let lane = lane_under(&a, y);
+                let s = a.state.borrow();
+                let hit = lane.and_then(|l| clip_at(&s.project, l, v.t(x)));
+                match hit {
+                    Some(c) if s.selected_clip == Some(c.id) => Drag::Move {
+                        id: c.id,
+                        grip: v.t(x) - c.start,
+                        x0: x,
+                    },
+                    _ => Drag::Select { x0: x, lane },
                 }
             };
             *ds.borrow_mut() = mode;
@@ -167,22 +265,42 @@ pub fn attach(app: &Rc<App>) {
             let Some((x0, y0)) = g.start_point() else {
                 return;
             };
-            let (x, _y) = (x0 + dx, y0 + dy);
+            let (x, y) = (x0 + dx, y0 + dy);
             let v = view(&a);
             match ds.borrow().clone() {
                 Drag::Scrub => a.seek(v.t(x), false),
-                Drag::Stretch { id, start } => {
-                    let snap = a.state.borrow().project.canvas.frame();
-                    let len = ((v.t(x) - start) / snap).round() * snap;
-                    a.state.borrow_mut().stretch_preview = Some((id, len.max(snap)));
+                Drag::Trim { clip, edge } => {
+                    let frame = a.state.borrow().project.canvas.frame();
+                    let t = snap(&a, v.t(x), Some(clip.id));
+                    let len = match edge {
+                        Edge::End => t - clip.start,
+                        Edge::Start => clip.end() - t,
+                    };
+                    let most = match edge {
+                        Edge::End => clip.max_duration(),
+                        Edge::Start if clip.is_image() || clip.is_title() => f64::INFINITY,
+                        Edge::Start => clip.duration + clip.inpoint / clip.speed(),
+                    };
+                    let len = len.clamp(frame, most.max(frame));
+                    a.state.borrow_mut().trim_preview = Some((clip.id, edge, len));
                     a.w().timeline.queue_draw();
                 }
-                Drag::Select { x0, lane, .. } => {
+                Drag::Move { id, grip, x0 } => {
+                    if (x - x0).abs() > 4.0 || dy.abs() > 8.0 {
+                        let Some(from) = a.state.borrow().project.find(id).map(|(t, _)| t) else {
+                            return;
+                        };
+                        let lane = lane_under(&a, y).unwrap_or(from);
+                        let start = snap(&a, (v.t(x) - grip).max(0.0), Some(id));
+                        a.state.borrow_mut().ghost = Some(Ghost { id, lane, start });
+                        a.w().timeline.queue_draw();
+                    }
+                }
+                Drag::Select { x0, lane } => {
                     if (x - x0).abs() > 3.0 {
                         let scope = a.scope_for(lane);
-                        let snap = a.state.borrow().project.canvas.frame();
-                        let s0 = (v.t(x0) / snap).round() * snap;
-                        let s1 = (v.t(x) / snap).round() * snap;
+                        let s0 = snap(&a, v.t(x0), None);
+                        let s1 = snap(&a, v.t(x), None);
                         a.state.borrow_mut().selection = Some(Selection {
                             a: s0,
                             b: s1,
@@ -198,7 +316,7 @@ pub fn attach(app: &Rc<App>) {
     {
         let a = app.clone();
         let ds = drag_state.clone();
-        drag.connect_drag_end(move |g, dx, _dy| {
+        drag.connect_drag_end(move |g_, dx, _dy| {
             let mode = std::mem::replace(&mut *ds.borrow_mut(), Drag::None);
             let v = view(&a);
             match mode {
@@ -206,16 +324,46 @@ pub fn attach(app: &Rc<App>) {
                     let t = a.state.borrow().playhead;
                     a.seek(t, true);
                 }
-                Drag::Stretch { id, .. } => {
-                    let p = a.state.borrow_mut().stretch_preview.take();
-                    if let Some((_, len)) = p {
-                        match a.edit(|pr| crate::edit::set_duration(pr, id, len)) {
-                            Ok(l) => a.toast(&format!("Now {:.1} s long", l)),
-                            Err(e) => a.toast(&e),
+                Drag::Trim { clip, .. } => {
+                    let p = a.state.borrow_mut().trim_preview.take();
+                    if let Some((id, edge, len)) = p {
+                        let r = a.edit(|pr| match edge {
+                            Edge::End => crate::edit::set_duration(pr, id, len).map(|_| ()),
+                            Edge::Start => crate::edit::trim_start(pr, id, clip.duration - len),
+                        });
+                        let now = a.state.borrow().project.find(id).map(|(_, c)| c.duration);
+                        match (r, now) {
+                            (Ok(()), Some(l)) => a.say(&format!("Now {l:.1} s long")),
+                            (Err(e), _) => a.toast(&e),
+                            _ => {}
                         }
+                    } else {
+                        // A click on the very end still selects the clip.
+                        a.state.borrow_mut().selected_clip = Some(clip.id);
+                        super::inspector::rebuild(&a);
                     }
                 }
-                Drag::Select { x0, y0, lane } => {
+                Drag::Move { .. } => {
+                    let g = a.state.borrow_mut().ghost.take();
+                    let here = v.t(g_.start_point().map(|p| p.0).unwrap_or(0.0) + dx);
+                    match g {
+                        Some(g) => {
+                            let from = a.state.borrow().project.find(g.id).map(|(t, _)| t);
+                            // Scenes change places by where the pointer is.
+                            let to = if from == Some(TrackRef::Video) && g.lane == TrackRef::Video {
+                                here
+                            } else {
+                                g.start
+                            };
+                            let r = a.edit(|p| crate::edit::place_clip(p, g.id, g.lane, to));
+                            if let Err(e) = r {
+                                a.toast(&e);
+                            }
+                        }
+                        None => a.seek(here, true),
+                    }
+                }
+                Drag::Select { x0, lane } => {
                     if dx.abs() <= 3.0 {
                         // A click: select the clip under the pointer, move the playhead.
                         let t = v.t(x0);
@@ -228,7 +376,6 @@ pub fn attach(app: &Rc<App>) {
                         a.seek(t, true);
                         super::inspector::rebuild(&a);
                     }
-                    let _ = (y0, g);
                 }
                 Drag::None => {}
             }
@@ -251,12 +398,18 @@ pub fn attach(app: &Rc<App>) {
     {
         let a = app.clone();
         motion.connect_motion(move |_, x, y| {
-            let cursor = if handle_at(&a, x, y).is_some() {
-                "ew-resize"
-            } else if y < RULER_H {
+            let cursor = if y < RULER_H {
                 "pointer"
+            } else if handle_at(&a, x, y).is_some() {
+                "ew-resize"
             } else {
-                "default"
+                let t = view(&a).t(x);
+                let s = a.state.borrow();
+                let over = lane_at(&s.project, y).and_then(|l| clip_at(&s.project, l, t));
+                match over {
+                    Some(c) if s.selected_clip == Some(c.id) => "grab",
+                    _ => "default",
+                }
             };
             a.w().timeline.set_cursor_from_name(Some(cursor));
             a.state.borrow_mut().hover = Some((x, y));
@@ -278,6 +431,14 @@ pub fn attach(app: &Rc<App>) {
             let ctrl = c
                 .current_event_state()
                 .contains(gdk::ModifierType::CONTROL_MASK);
+            let shift = c
+                .current_event_state()
+                .contains(gdk::ModifierType::SHIFT_MASK);
+            let on_names = a.state.borrow().hover.is_some_and(|(x, _)| x < LABEL_W);
+            if shift || on_names {
+                // Up and down the lanes when they don't all fit.
+                return glib::Propagation::Proceed;
+            }
             if ctrl {
                 let around = a.state.borrow().hover.map(|(x, _)| view(&a).t(x));
                 a.zoom(if dy < 0.0 { 1.25 } else { 0.8 }, around);
@@ -308,9 +469,30 @@ pub fn attach(app: &Rc<App>) {
             if paths.is_empty() {
                 return false;
             }
-            let lane = lane_at(y).unwrap_or(TrackRef::Video);
+            let lane = lane_under(&a, y).unwrap_or(TrackRef::Video);
             let t = view(&a).t(x);
             a.import(paths, lane, t);
+            true
+        });
+    }
+    area.add_controller(drop);
+
+    // Texts dragged over from the Text panel ("title:3").
+    let drop = gtk::DropTarget::new(String::static_type(), gdk::DragAction::COPY);
+    {
+        let a = app.clone();
+        drop.connect_drop(move |_, value, x, _| {
+            let Some(i) = value
+                .get::<String>()
+                .ok()
+                .and_then(|s| s.strip_prefix("title:")?.parse::<usize>().ok())
+            else {
+                return false;
+            };
+            let Some((_, _, spec, _, secs)) = crate::titles::templates().into_iter().nth(i) else {
+                return false;
+            };
+            a.add_title(spec, view(&a).t(x), secs);
             true
         });
     }
@@ -324,8 +506,19 @@ fn context_menu(app: &Rc<App>, x: f64, y: f64) {
     let area = app.w().timeline.clone();
     let v = view(app);
     let t = v.t(x);
-    let lane = lane_at(y).unwrap_or(TrackRef::Video);
+    if y < lanes_top(&app.state.borrow().project) && y >= RULER_H {
+        // The captions strip: open the panel at that caption.
+        super::tools::show(app, super::tools::Tool::Captions);
+        app.seek(t, true);
+        return;
+    }
+    let lane = lane_under(app, y).unwrap_or(TrackRef::Video);
     let hit = clip_at(&app.state.borrow().project, lane, t);
+    let range = app
+        .state
+        .borrow()
+        .selection
+        .filter(|s| s.len() > 0.02 && t >= s.lo() && t <= s.hi());
     let pop = gtk::Popover::new();
     pop.set_parent(&area);
     pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
@@ -345,7 +538,77 @@ fn context_menu(app: &Rc<App>, x: f64, y: f64) {
         });
         bx.append(&b);
     };
-    if let Some(c) = hit.clone() {
+    if let Some(r) = range {
+        let (ra, rb) = (r.lo(), r.hi());
+        let head = gtk::Label::new(Some(&format!("Highlighted: {:.1} s", rb - ra)));
+        head.add_css_class("heading");
+        head.set_xalign(0.0);
+        head.set_margin_start(8);
+        bx.append(&head);
+        // Speed, right here on the highlighted stretch.
+        let sc = gtk::Scale::with_range(gtk::Orientation::Horizontal, 10.0, 400.0, 5.0);
+        sc.set_value(100.0);
+        sc.set_draw_value(true);
+        sc.set_value_pos(gtk::PositionType::Right);
+        sc.set_format_value_func(|_, v| format!("{v:.0}%"));
+        sc.set_width_request(230);
+        for m in [25.0, 50.0, 100.0, 200.0] {
+            sc.add_mark(m, gtk::PositionType::Bottom, None);
+        }
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.set_margin_start(8);
+        row.set_margin_end(8);
+        let l = gtk::Label::new(Some("Speed"));
+        let go = gtk::Button::with_label("Set");
+        go.set_tooltip_text(Some(
+            "Slow motion or fast forward for this stretch, sound included",
+        ));
+        go.set_valign(gtk::Align::Center);
+        row.append(&l);
+        row.append(&sc);
+        row.append(&go);
+        bx.append(&row);
+        let (a, pop2) = (app.clone(), pop.clone());
+        go.connect_clicked(move |_| {
+            pop2.popdown();
+            let v = sc.value() / 100.0;
+            match a.edit(|p| crate::edit::set_speed_range(p, ra, rb, v)) {
+                Ok(_) => {
+                    a.state.borrow_mut().selection = None;
+                    a.toast(&format!("That stretch now plays at {:.0}%", v * 100.0));
+                }
+                Err(e) => a.toast(&e),
+            }
+            a.w().timeline.queue_draw();
+        });
+        for (name, op) in [
+            ("Cut", super::RangeOp::Cut),
+            ("Copy", super::RangeOp::Copy),
+            ("Delete and close the space", super::RangeOp::Delete),
+        ] {
+            let a = app.clone();
+            item(name, Box::new(move || a.range_op(op)));
+        }
+        let a = app.clone();
+        item(
+            "Dub over this (record a new voice)",
+            Box::new(move || a.dub(ra, rb)),
+        );
+        let a = app.clone();
+        item(
+            "Silence the camera sound here",
+            Box::new(move || {
+                a.edit(|p| crate::edit::silence_range(p, ra, rb));
+            }),
+        );
+        let a = app.clone();
+        item(
+            "Export only this part…",
+            Box::new(move || super::dialogs::export_range(&a, true)),
+        );
+        bx.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    }
+    if let Some(c) = hit.clone().filter(|_| range.is_none()) {
         let head = gtk::Label::new(Some(&c.name()));
         head.add_css_class("heading");
         head.set_xalign(0.0);
@@ -379,33 +642,97 @@ fn context_menu(app: &Rc<App>, x: f64, y: f64) {
                 }),
             );
         }
+        if lane == TrackRef::Video && super::media_path(&c).is_some() && !c.muted {
+            let a = app.clone();
+            item(
+                "Separate the sound onto its own track",
+                Box::new(move || match a.edit(|p| crate::edit::detach_sound(p, id)) {
+                    Ok(new) => {
+                        a.state.borrow_mut().selected_clip = Some(new);
+                        a.refresh_all();
+                    }
+                    Err(e) => a.toast(&e),
+                }),
+            );
+        }
+        if lane == TrackRef::Video {
+            let a = app.clone();
+            item(
+                "Put it over the picture (overlay)",
+                Box::new(move || {
+                    let r = a.edit(|p| {
+                        let at = p.find(id).map(|(_, c)| c.start).unwrap_or(0.0);
+                        crate::edit::place_clip(p, id, TrackRef::Overlay(0), at)
+                    });
+                    if let Err(e) = r {
+                        a.toast(&e);
+                    }
+                }),
+            );
+        }
         let a = app.clone();
         item(
-            "Delete clip and close the gap",
+            if lane == TrackRef::Video {
+                "Delete clip and close the gap"
+            } else {
+                "Delete"
+            },
             Box::new(move || {
                 let _ = a.edit(|p| crate::edit::remove_clip(p, id, true));
             }),
         );
-        let a = app.clone();
-        item(
-            "Delete clip, leave a gap",
-            Box::new(move || {
-                let _ = a.edit(|p| crate::edit::remove_clip(p, id, false));
-            }),
-        );
+        if lane == TrackRef::Video {
+            let a = app.clone();
+            item(
+                "Delete clip, leave a gap",
+                Box::new(move || {
+                    let _ = a.edit(|p| crate::edit::remove_clip(p, id, false));
+                }),
+            );
+        }
         bx.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     }
     {
         let a = app.clone();
-        let label = if lane == TrackRef::Video {
-            "Add clip/image here…"
-        } else {
-            "Add sound here…"
+        let label = match lane {
+            TrackRef::Video => "Add clip/image here…",
+            TrackRef::Overlay(_) => "Add a clip or logo over the picture…",
+            _ => "Add sound here…",
         };
         item(
             label,
             Box::new(move || super::dialogs::pick_media(&a, lane, t)),
         );
+    }
+    if lane == TrackRef::Video && hit.is_none() {
+        let gap = {
+            let s = app.state.borrow();
+            let before = s
+                .project
+                .video
+                .clips
+                .iter()
+                .filter(|c| c.end() <= t)
+                .map(|c| c.end())
+                .fold(0.0, f64::max);
+            s.project
+                .video
+                .clips
+                .iter()
+                .filter(|c| c.start > t)
+                .map(|c| c.start)
+                .reduce(f64::min)
+                .map(|n| (before, n))
+        };
+        if let Some((ga, gb)) = gap {
+            let a = app.clone();
+            item(
+                "Close this empty space",
+                Box::new(move || {
+                    a.edit(|p| crate::edit::delete_range(p, ga, gb, crate::edit::Scope::All));
+                }),
+            );
+        }
     }
     if lane == TrackRef::Video {
         let a = app.clone();
@@ -516,9 +843,10 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
     set(cr, paint::BG, 1.0);
     cr.paint()?;
 
+    let all_h = total_height(&s.project);
     // Lanes.
-    for (i, (t, lh)) in lanes().into_iter().enumerate() {
-        let (y, _) = lane_rect(t);
+    for (i, (t, lh)) in lanes(&s.project).into_iter().enumerate() {
+        let (y, _) = lane_rect(&s.project, t);
         set(
             cr,
             if i % 2 == 0 {
@@ -539,16 +867,55 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
     cr.save()?;
     cr.rectangle(LABEL_W, RULER_H, w - LABEL_W, h - RULER_H);
     cr.clip();
+    // Captions strip.
+    if !s.project.captions.is_empty() {
+        for c in &s.project.captions {
+            let (x0, x1) = (v.x(c.start), v.x(c.end));
+            if x1 < LABEL_W || x0 > w {
+                continue;
+            }
+            rounded(
+                cr,
+                x0 + 0.5,
+                RULER_H + 3.0,
+                (x1 - x0 - 1.0).max(2.0),
+                CAPTION_H - 6.0,
+                4.0,
+            );
+            set(cr, paint::SELECT, 1.0);
+            cr.fill_preserve()?;
+            set(cr, paint::ACCENT, 0.5);
+            cr.set_line_width(1.0);
+            cr.stroke()?;
+            cr.save()?;
+            cr.rectangle(x0 + 3.0, RULER_H, (x1 - x0 - 6.0).max(0.0), CAPTION_H);
+            cr.clip();
+            text(
+                cr,
+                &c.text.replace('\n', " "),
+                x0 + 6.0,
+                RULER_H + 17.0,
+                10.5,
+                paint::TEXT,
+                false,
+            );
+            cr.restore()?;
+        }
+    }
     for t in Project::all_tracks() {
-        let (y, lh) = lane_rect(t);
+        let (y, lh) = lane_rect(&s.project, t);
+        if lh == 0.0 {
+            continue;
+        }
         let track = s.project.track(t);
         for c in &track.clips {
-            let dur = match s.stretch_preview {
-                Some((id, len)) if id == c.id => len,
-                _ => c.duration,
+            let (from, to) = match s.trim_preview {
+                Some((id, Edge::End, len)) if id == c.id => (c.start, c.start + len),
+                Some((id, Edge::Start, len)) if id == c.id => (c.end() - len, c.end()),
+                _ => (c.start, c.end()),
             };
-            let x0 = v.x(c.start);
-            let x1 = v.x(c.start + dur);
+            let x0 = v.x(from);
+            let x1 = v.x(to);
             if x1 < LABEL_W || x0 > w {
                 continue;
             }
@@ -601,81 +968,96 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
                 paint::TEXT,
                 selected,
             );
-            if let Some((id, len)) = s.stretch_preview {
-                if id == c.id {
-                    text(
-                        cr,
-                        &format!("{len:.1} s"),
-                        x0 + 8.0,
-                        y + lh - 12.0,
-                        12.0,
-                        paint::PHOSPHOR,
-                        true,
-                    );
-                }
-            } else if c.grade.lut.is_some() || !c.grade.is_neutral() || c.desqueeze.is_active() {
-                let mut tags = Vec::new();
-                if c.grade.lut.is_some() {
-                    tags.push("LUT".to_string());
-                }
-                if !c.grade.is_neutral() && c.grade.lut.is_none() {
-                    tags.push("graded".to_string());
-                }
-                if c.desqueeze.factor > 1.0 {
-                    tags.push(format!("{:.2}x", c.desqueeze.factor));
-                }
+            if let Some((id, _, len)) = s.trim_preview.filter(|p| p.0 == c.id) {
+                let _ = id;
                 text(
                     cr,
-                    &tags.join(" · "),
+                    &format!("{len:.2} s"),
                     x0 + 8.0,
-                    y + 33.0,
-                    10.0,
-                    paint::DIM,
-                    false,
+                    y + lh - 10.0,
+                    12.0,
+                    paint::PHOSPHOR,
+                    true,
                 );
-            }
-            cr.restore()?;
-            // Stretch handle on pictures and titles.
-            if (c.is_image() || c.is_title()) && t == TrackRef::Video {
-                let hot = s
-                    .hover
-                    .map(|(hx, hy)| {
-                        (hx - x1).abs() <= HANDLE && lane_at(hy) == Some(TrackRef::Video)
-                    })
-                    .unwrap_or(false)
-                    || matches!(s.stretch_preview, Some((id, _)) if id == c.id);
-                let pulse = if hot {
-                    0.6 + 0.4
-                        * ((Instant::now().elapsed().as_secs_f64()
-                            + glib::monotonic_time() as f64 / 1e6)
-                            * 6.0)
-                            .sin()
-                            .abs()
-                } else {
-                    0.35
-                };
-                rounded(cr, x1 - 7.0, y + lh / 2.0 - 14.0, 6.0, 28.0, 3.0);
-                set(cr, paint::PHOSPHOR, pulse);
-                cr.fill()?;
-                if hot {
+            } else {
+                let tags = tags_of(c);
+                if !tags.is_empty() && lh > 50.0 {
                     text(
                         cr,
-                        "⟷ drag to stretch",
-                        (x1 - 120.0).max(x0 + 4.0),
-                        y + lh - 10.0,
-                        10.5,
-                        paint::PHOSPHOR,
-                        true,
+                        &tags.join(" · "),
+                        x0 + 8.0,
+                        y + 33.0,
+                        10.0,
+                        paint::DIM,
+                        false,
                     );
-                    app.w().timeline.queue_draw();
+                }
+            }
+            cr.restore()?;
+            // How this scene comes in over the one before.
+            if let Some(k) = c.fx.transition {
+                let prev_end = track
+                    .clips
+                    .iter()
+                    .filter(|p| p.start < c.start)
+                    .map(|p| p.end())
+                    .fold(0.0, f64::max);
+                let xe = v.x(prev_end);
+                if xe > x0 {
+                    set(cr, paint::AMBER, 0.28);
+                    cr.rectangle(x0, y + 4.0, xe - x0, lh - 8.0);
+                    cr.fill()?;
+                    set(cr, paint::AMBER, 0.95);
+                    cr.set_line_width(1.5);
+                    cr.move_to(x0, y + lh - 4.0);
+                    cr.line_to(xe, y + 4.0);
+                    cr.stroke()?;
+                    if xe - x0 > 60.0 {
+                        text(
+                            cr,
+                            k.label(),
+                            x0 + 4.0,
+                            y + lh - 8.0,
+                            9.5,
+                            paint::AMBER,
+                            false,
+                        );
+                    }
+                }
+            }
+            // Grips on both ends when the pointer is over the clip.
+            let near = s
+                .hover
+                .filter(|&(hx, hy)| hx >= x0 - 3.0 && hx <= x1 + 3.0 && hy >= y && hy < y + lh)
+                .map(|h| h.0);
+            if (near.is_some() || selected) && x1 - x0 > 24.0 {
+                for gx in [x0 + 2.0, x1 - 6.0] {
+                    let hot = near.is_some_and(|hx| (hx - gx - 2.0).abs() <= HANDLE);
+                    rounded(cr, gx, y + lh / 2.0 - 11.0, 4.0, 22.0, 2.0);
+                    set(cr, paint::PHOSPHOR, if hot { 1.0 } else { 0.45 });
+                    cr.fill()?;
                 }
             }
         }
     }
 
+    // A clip on the move.
+    if let Some(g) = s.ghost {
+        if let Some((_, c)) = s.project.find(g.id) {
+            let (y, lh) = lane_rect(&s.project, g.lane);
+            let x = v.x(g.start);
+            rounded(cr, x, y + 3.0, (c.duration * v.pps).max(3.0), lh - 6.0, 5.0);
+            set(cr, paint::PHOSPHOR, 0.18);
+            cr.fill_preserve()?;
+            set(cr, paint::PHOSPHOR, 0.95);
+            cr.set_line_width(2.0);
+            cr.stroke()?;
+        }
+    }
+
     // Live narration take.
     if let Some(r) = &s.recorder {
-        let (y, lh) = lane_rect(TrackRef::Narration);
+        let (y, lh) = lane_rect(&s.project, TrackRef::Narration);
         let x0 = v.x(r.start_at);
         let x1 = v.x(r.start_at + r.elapsed());
         rounded(cr, x0, y + 4.0, (x1 - x0).max(2.0), lh - 8.0, 5.0);
@@ -697,9 +1079,9 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
         let x0 = v.x(sel.lo());
         let x1 = v.x(sel.hi());
         let (ya, yb) = match sel.scope {
-            crate::edit::Scope::All => (RULER_H, total_height()),
+            crate::edit::Scope::All => (RULER_H, all_h),
             crate::edit::Scope::One(t) => {
-                let (y, lh) = lane_rect(t);
+                let (y, lh) = lane_rect(&s.project, t);
                 (y, y + lh)
             }
         };
@@ -726,12 +1108,7 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
         let age = when.elapsed().as_secs_f64();
         if age < 0.9 {
             set(cr, paint::PHOSPHOR, 0.35 * (1.0 - age / 0.9));
-            cr.rectangle(
-                v.x(a0),
-                RULER_H,
-                v.x(a1) - v.x(a0),
-                total_height() - RULER_H,
-            );
+            cr.rectangle(v.x(a0), RULER_H, v.x(a1) - v.x(a0), all_h - RULER_H);
             cr.fill()?;
         }
     }
@@ -742,8 +1119,8 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
         let steps = [
             "1   Drag your videos, sound or pictures here (or press Add media)",
             "2   Drag across the timeline to pick a range, then Cut, Copy or Delete",
-            "3   Right-click empty space to add a picture, title card or credits",
-            "4   Press Export for a Blu-ray or Jellyfin file",
+            "3   Click a scene, then Text, Effects or Transitions on the left",
+            "4   Press Silver Screen Export when it looks right",
         ];
         for (i, st) in steps.iter().enumerate() {
             text(
@@ -787,8 +1164,19 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
     set(cr, paint::RULER, 1.0);
     cr.rectangle(0.0, 0.0, LABEL_W, h);
     cr.fill()?;
-    for (t, lh) in lanes() {
-        let (y, _) = lane_rect(t);
+    if !s.project.captions.is_empty() {
+        text(
+            cr,
+            "Captions",
+            10.0,
+            RULER_H + 17.0,
+            11.0,
+            paint::DIM,
+            false,
+        );
+    }
+    for (t, lh) in lanes(&s.project) {
+        let (y, _) = lane_rect(&s.project, t);
         let track = s.project.track(t);
         let c = if track.muted { paint::DIM } else { paint::TEXT };
         text(
@@ -835,6 +1223,35 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
     Ok(())
 }
 
+/// What's been done to a clip, in a few words.
+fn tags_of(c: &Clip) -> Vec<String> {
+    let mut t = Vec::new();
+    if c.speed() != 1.0 {
+        t.push(format!("{:.0}% speed", c.speed() * 100.0));
+    }
+    if c.grade.lut.is_some() {
+        t.push("LUT".into());
+    }
+    if c.grade.key.is_some() {
+        t.push("green screen".into());
+    }
+    if c.grade.style != crate::grade::Style::None {
+        t.push(c.grade.style.label().to_string());
+    } else if !c.grade.is_neutral() && c.grade.lut.is_none() && c.grade.key.is_none() {
+        t.push("graded".into());
+    }
+    if c.desqueeze.factor > 1.0 {
+        t.push(format!("{:.2}x", c.desqueeze.factor));
+    }
+    if c.fx.spatial.is_active() || c.fx.motion != crate::fx::Motion::None {
+        t.push("effects".into());
+    }
+    if c.muted {
+        t.push("muted".into());
+    }
+    t
+}
+
 /// Draw a clip's waveform. Borrows the app's waveform cache, asking for it
 /// to be computed if it isn't yet.
 #[allow(clippy::too_many_arguments)]
@@ -877,7 +1294,7 @@ fn drop_borrow_waveform(
     let x1 = v.x(c.end());
     let mut x = x0;
     while x < x1 {
-        let t = v.t(x) - c.start + c.inpoint;
+        let t = (v.t(x) - c.start) * c.speed() + c.inpoint;
         let i = (t * 100.0) as usize;
         if let Some(&pk) = peaks.get(i) {
             let a = (pk as f64).min(1.0) * height / 2.0;

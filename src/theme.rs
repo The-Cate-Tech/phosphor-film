@@ -64,6 +64,7 @@ fn base_css(look: Look) -> String {
 .phosphor-meter block.filled.phos-ok   {{ background-color: {ok}; }}
 .phosphor-meter block.filled.phos-hot  {{ background-color: {hot}; }}
 .phosphor-meter block.filled.phos-clip {{ background-color: {clip}; }}
+.phosphor-plain {{ font-weight: normal; }}
 .phosphor-readout {{ font-family: monospace; font-feature-settings: "tnum"; }}
 .phosphor-activity {{ font-family: monospace; color: {activity}; }}
 "#

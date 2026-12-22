@@ -234,10 +234,18 @@ impl ClipFx {
         n(&mut self.opacity, 0.0, 1.0, 1.0);
         let s = &mut self.spatial;
         for v in [&mut s.blur, &mut s.vhs, &mut s.grain, &mut s.vignette] {
-            *v = if v.is_finite() { v.clamp(0.0, 100.0) } else { 0.0 };
+            *v = if v.is_finite() {
+                v.clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
         }
         if let Some(b) = &mut self.background {
-            b.blur = if b.blur.is_finite() { b.blur.clamp(0.0, 100.0) } else { 0.0 };
+            b.blur = if b.blur.is_finite() {
+                b.blur.clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
         }
         self
     }

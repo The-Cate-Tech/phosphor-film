@@ -577,6 +577,48 @@ pub fn move_scene(p: &mut Project, id: u64, to: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// Put a sound, label or overlay somewhere else, on this lane or another of
+/// the same sort. If something is in the way it takes the nearest free spot
+/// (`add_clip`'s rules).
+pub fn place_clip(p: &mut Project, id: u64, to: TrackRef, start: f64) -> Result<(), String> {
+    let (from, c) = p
+        .find(id)
+        .map(|(t, c)| (t, c.clone()))
+        .ok_or(format!("no clip with id {id}"))?;
+    let picture = |t: TrackRef| matches!(t, TrackRef::Video | TrackRef::Overlay(_));
+    let sound_only = matches!(
+        c.kind,
+        crate::project::ClipKind::Media {
+            has_video: false,
+            ..
+        }
+    );
+    if picture(to) && sound_only {
+        return Err("sound goes on a sound track".into());
+    }
+    if !picture(to) && !sound_only {
+        return Err("pictures go on the Video or Overlay tracks".into());
+    }
+    if from == TrackRef::Video && to == TrackRef::Video {
+        return move_scene(p, id, start);
+    }
+    if from == TrackRef::Video {
+        // Lifting a scene off the film closes the space it leaves.
+        let (a, len) = (c.start, c.duration);
+        p.video.clips.retain(|x| x.id != id);
+        shift_from(p, a + EPS * 2.0, -len, 0);
+    } else {
+        p.track_mut(from).clips.retain(|x| x.id != id);
+    }
+    let mut c = c;
+    c.fx.transition = None;
+    let new = add_clip(p, to, c, start.max(0.0));
+    if let Some((_, c)) = p.find_mut(new) {
+        c.id = id;
+    }
+    Ok(())
+}
+
 /// Give a clip's own sound its own clip on a sound track.
 pub fn detach_sound(p: &mut Project, id: u64) -> Result<u64, String> {
     let c = p
@@ -719,6 +761,30 @@ mod tests {
         remove_clip(&mut p, song, true).unwrap();
         assert_eq!(p.video.clips.len(), 1);
         assert!((p.video.end() - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn placing_never_stacks_or_loses_a_clip() {
+        let mut p = Project::default();
+        let v = add_clip(&mut p, TrackRef::Video, media(0.0, 4.0), 0.0);
+        let w = add_clip(&mut p, TrackRef::Video, media(0.0, 6.0), 4.0);
+        let mut song = media(0.0, 3.0);
+        if let ClipKind::Media { has_video, .. } = &mut song.kind {
+            *has_video = false;
+        }
+        let a = add_clip(&mut p, TrackRef::Audio(0), song.clone(), 0.0);
+        let b = add_clip(&mut p, TrackRef::Audio(0), song, 5.0);
+        place_clip(&mut p, b, TrackRef::Audio(0), 1.0).unwrap();
+        let (ta, tb) = (p.find(a).unwrap().0, p.find(b).unwrap().0);
+        assert_ne!(ta, tb, "it moved to a free lane");
+        assert!(place_clip(&mut p, a, TrackRef::Video, 0.0).is_err());
+        assert!(place_clip(&mut p, v, TrackRef::Audio(1), 0.0).is_err());
+        // Lift the first scene over the second.
+        place_clip(&mut p, v, TrackRef::Overlay(0), 1.0).unwrap();
+        assert_eq!(p.video.clips.len(), 1);
+        assert_eq!(p.find(w).unwrap().1.start, 0.0);
+        assert_eq!(p.find(v).unwrap().0, TrackRef::Overlay(0));
+        assert_eq!(p.find(v).unwrap().1.start, 1.0);
     }
 
     #[test]

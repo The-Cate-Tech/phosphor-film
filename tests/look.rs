@@ -503,3 +503,93 @@ fn phone_clips_stand_up_and_crop_the_right_side() {
     expect(&out, 1.0, 0.5, 0.25, RED);
     expect(&out, 1.0, 0.5, 0.75, RED);
 }
+
+/// What goes behind a green screen: a picture, a video that has to loop, or
+/// a blurred copy beside wide footage in a vertical film.
+#[test]
+fn backgrounds_fill_in_behind() {
+    use phosphor_film::fx::{Background, Behind};
+    if !ready() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let g = solid(d.path(), "g.mkv", GREEN, 5);
+    let b = solid(d.path(), "b.mkv", BLUE, 2);
+    let r = solid(d.path(), "r.mkv", RED, 4);
+    let png = d.path().join("red.png");
+    launch(&format!(
+        "videotestsrc num-buffers=1 pattern=solid-color foreground-color={} ! video/x-raw,width=64,height=64 ! videoconvert ! pngenc ! filesink location={}",
+        0xFF00_0000u32 | RED,
+        png.display()
+    ));
+    let mut p = film(320, 180);
+    let id = put(&mut p, TrackRef::Video, clip(&g), 0.0);
+    {
+        let c = p.find_mut(id).unwrap().1;
+        c.grade.key = Some(Default::default());
+        c.fx.background = Some(Background {
+            what: Behind::Picture {
+                path: png.display().to_string(),
+                w: 64,
+                h: 64,
+            },
+            blur: 0.0,
+        });
+    }
+    let out = export(&p, d.path());
+    expect(&out, 2.5, 0.05, 0.05, RED);
+    // A two-second video behind five seconds: still there at the end.
+    p.find_mut(id).unwrap().1.fx.background = Some(Background {
+        what: Behind::Video {
+            path: b.display().to_string(),
+            w: 320,
+            h: 180,
+            length: 2.0,
+        },
+        blur: 30.0,
+    });
+    let out = export(&p, d.path());
+    for t in [0.5, 1.95, 2.05, 3.5, 4.8] {
+        expect(&out, t, 0.5, 0.5, BLUE);
+    }
+    // Wide footage in a tall film, all of it, over a blurred copy.
+    let mut p = film(180, 320);
+    let id = put(&mut p, TrackRef::Video, clip(&r), 0.0);
+    p.find_mut(id).unwrap().1.fx.fill = Some(false);
+    let bare = export(&p, d.path());
+    expect(&bare, 1.0, 0.5, 0.05, 0);
+    p.find_mut(id).unwrap().1.fx.background = Some(Background {
+        what: Behind::Itself,
+        blur: 60.0,
+    });
+    let out = export(&p, d.path());
+    expect(&out, 1.0, 0.5, 0.05, RED);
+    expect(&out, 1.0, 0.5, 0.5, RED);
+}
+
+/// The assistant's look at the film shows effects, and the last instant too.
+#[test]
+fn a_frame_of_the_finished_film() {
+    if !ready() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = solid(d.path(), "r.mkv", RED, 2);
+    let mut p = film(640, 360);
+    let id = put(&mut p, TrackRef::Video, clip(&r), 0.0);
+    p.find_mut(id).unwrap().1.grade.style = phosphor_film::grade::Style::BlackWhite;
+    for t in [0.0, 1.0, 2.0] {
+        let j = timeline::frame_jpeg(&p, t, 320).unwrap();
+        assert_eq!(&j[..3], [0xFF, 0xD8, 0xFF]);
+        let f = d.path().join("f.jpg");
+        std::fs::write(&f, j).unwrap();
+        let s = media::frame_at(&f, 0.0, 320).unwrap();
+        assert_eq!((s.width, s.height), (320, 180));
+        let c = s.at(0.5, 0.5);
+        assert!(
+            c.iter().max().unwrap() - c.iter().min().unwrap() < 12,
+            "{c:?}"
+        );
+        assert!(c[0] > 40, "{c:?}");
+    }
+}
