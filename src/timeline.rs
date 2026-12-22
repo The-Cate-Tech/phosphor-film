@@ -81,9 +81,14 @@ pub struct Engine {
     pub want_audio: bool,
     /// Exports write to the first path and are renamed to the second.
     target: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    /// Files GES has already failed to open: not tried again.
+    pub bad: std::collections::HashSet<String>,
     pub gpu_grade: bool,
     /// Output size of the video track (preview may be smaller than the canvas).
     out: (u32, u32),
+    fps: (i32, i32),
+    /// Has a timeline been built on this pipeline before?
+    used: bool,
     /// Output pixel aspect ratio (1.0 except "keep recorded pixels").
     par: f64,
 }
@@ -125,13 +130,27 @@ impl Engine {
             video_track,
             audio_track,
             skipped: Vec::new(),
+            bad: Default::default(),
             want_video: picture,
             want_audio: sound,
             target: None,
             gpu_grade,
             out: (1920, 1080),
+            fps: (24, 1),
+            used: false,
             par: 1.0,
         })
+    }
+
+    /// The size the next `rebuild` should use. The running pipeline is left
+    /// alone.
+    pub fn resize_next(&mut self, w: u32, h: u32, fps_num: i32, fps_den: i32) {
+        if self.used {
+            self.out = (w, h);
+            self.fps = (fps_num, fps_den);
+        } else {
+            self.set_output(w, h, fps_num, fps_den);
+        }
     }
 
     pub fn set_output(&mut self, w: u32, h: u32, fps_num: i32, fps_den: i32) {
@@ -141,6 +160,7 @@ impl Engine {
     pub fn set_output_par(&mut self, w: u32, h: u32, fps_num: i32, fps_den: i32, par: f64) {
         self.out = (w, h);
         self.par = par;
+        self.fps = (fps_num, fps_den);
         // The timeline itself always runs square-pixel: given a pixel aspect
         // the compositor does its own aspect maths and resamples. The
         // squeeze is done by placement (Frame) and the flag is added after
@@ -156,7 +176,18 @@ impl Engine {
     }
 
     /// Replace everything on the GES timeline with `p`.
+    ///
+    /// Every rebuild gets a new pipeline, and the old one is shut down first.
+    /// GES can't be changed safely once it has run: its decoder threads walk
+    /// the same lists, and on restart it plays the old, already freed clips
+    /// for a moment before it takes the new ones (0.1 could crash during
+    /// quick edits). Afterwards the pipeline is stopped: set it to Paused or
+    /// Playing.
     pub fn rebuild(&mut self, p: &Project) -> Result<(), String> {
+        if self.used {
+            self.renew()?;
+        }
+        self.used = true;
         for l in self.timeline.layers() {
             let _ = self.timeline.remove_layer(&l);
         }
@@ -226,6 +257,38 @@ impl Engine {
         }
         self.timeline.commit();
         Ok(())
+    }
+
+    fn renew(&mut self) -> Result<(), String> {
+        let sink = self
+            .pipeline
+            .property::<Option<gst::Element>>("video-sink")
+            .filter(|_| self.want_video);
+        let _ = self.pipeline.set_state(gst::State::Null);
+        let _ = self.pipeline.state(gst::ClockTime::from_seconds(5));
+        let mut fresh = Engine::with_tracks(self.gpu_grade, self.want_video, self.want_audio)?;
+        if let Some(s) = sink {
+            // The sink (and the picture it shows) moves to the new pipeline.
+            self.pipeline
+                .set_property("video-sink", None::<gst::Element>);
+            if let Some(b) = s.parent().and_then(|p| p.downcast::<gst::Bin>().ok()) {
+                let _ = b.remove(&s);
+            }
+            fresh.pipeline.set_property("video-sink", &s);
+        }
+        fresh.bad = std::mem::take(&mut self.bad);
+        let (o, par) = (self.out, self.par);
+        let (num, den) = self.fps;
+        *self = fresh;
+        self.set_output_par(o.0, o.1, num, den, par);
+        Ok(())
+    }
+
+    fn open(&self, uri: &str) -> Result<ges::UriClip, String> {
+        if self.bad.contains(uri) {
+            return Err("this file can't be opened".into());
+        }
+        ges::UriClip::new(uri).map_err(|e| e.to_string())
     }
 
     /// Burned-in captions: one see-through title per caption, above all else.
@@ -397,7 +460,7 @@ impl Engine {
                     return Ok(());
                 }
                 let uri = crate::media::to_uri(std::path::Path::new(path));
-                let clip = ges::UriClip::new(&uri).map_err(|e| e.to_string())?;
+                let clip = self.open(&uri)?;
                 clip.set_supported_formats(formats);
                 let speed = c.speed();
                 clip.set_inpoint(ns(c.inpoint));
@@ -450,7 +513,7 @@ impl Engine {
                     return Ok(());
                 }
                 let uri = crate::media::to_uri(std::path::Path::new(path));
-                let clip = ges::UriClip::new(&uri).map_err(|e| e.to_string())?;
+                let clip = self.open(&uri)?;
                 clip.set_supported_formats(ges::TrackType::VIDEO);
                 // Stills have no source time: inpoint must be 0.
                 clip.set_start(ns(c.start));

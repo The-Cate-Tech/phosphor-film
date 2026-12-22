@@ -562,9 +562,16 @@ pub fn export_range(app: &Rc<App>, only_selection: bool) {
         bx.append(r);
     }
     bx.append(&summary);
-    bx.append(&progress);
-    bx.append(&go);
-    bx.append(&cancel);
+    // Always in sight, however small the window is.
+    let foot = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    foot.set_margin_top(8);
+    foot.set_margin_bottom(14);
+    foot.set_margin_start(18);
+    foot.set_margin_end(18);
+    foot.append(&progress);
+    foot.append(&go);
+    foot.append(&cancel);
+    tv.add_bottom_bar(&foot);
     let sc = gtk::ScrolledWindow::builder()
         .child(&bx)
         .hscrollbar_policy(gtk::PolicyType::Never)
@@ -697,7 +704,12 @@ pub fn export_range(app: &Rc<App>, only_selection: bool) {
             .last_export_dir
             .clone()
             .map(gio::File::for_path)
-            .or_else(|| dirs::video_dir().map(gio::File::for_path));
+            .or_else(|| {
+                dirs::video_dir()
+                    .filter(|d| d.is_dir())
+                    .or_else(dirs::home_dir)
+                    .map(gio::File::for_path)
+            });
         fd.set_initial_folder(folder.as_ref());
         let (a2, ui) = (a.clone(), ui.clone());
         fd.save(Some(&a.w().window), gio::Cancellable::NONE, move |res| {

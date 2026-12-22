@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 
 pub struct Brain {
     child: Mutex<Child>,
+    /// Ends the thread that started the engine (see `spawn_kept`).
+    _keeper: std::sync::mpsc::Sender<()>,
     port: u16,
     key: String,
     pub model: PathBuf,
@@ -105,6 +107,34 @@ pub fn check_model(p: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Start the engine from a thread that lives as long as the returned handle.
+///
+/// PR_SET_PDEATHSIG kills a child when the *thread* that made it ends, not
+/// the program. Worker pools retire idle threads, so a model started from
+/// one died half a minute into the chat.
+fn spawn_kept(
+    mut c: std::process::Command,
+) -> std::io::Result<(Child, std::sync::mpsc::Sender<()>)> {
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        c.pre_exec(|| {
+            // If Film dies, the model doesn't stay behind in the GPU.
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+    let (keep, kept) = std::sync::mpsc::channel::<()>();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("film-model".into())
+        .spawn(move || {
+            let _ = tx.send(c.spawn());
+            let _ = kept.recv(); // until the Brain is dropped
+        })?;
+    let child = rx.recv().map_err(std::io::Error::other)??;
+    Ok((child, keep))
+}
+
 fn random_key() -> String {
     let mut b = [0u8; 24];
     if std::fs::File::open("/dev/urandom")
@@ -152,17 +182,8 @@ impl Brain {
             }
             c.env("LD_LIBRARY_PATH", v);
         }
-        unsafe {
-            use std::os::unix::process::CommandExt;
-            c.pre_exec(|| {
-                // If Film dies, the model doesn't stay behind in the GPU.
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                Ok(())
-            });
-        }
-        let mut child = c
-            .spawn()
-            .map_err(|e| format!("llama.cpp didn't start: {e}"))?;
+        let (mut child, keeper) =
+            spawn_kept(c).map_err(|e| format!("llama.cpp didn't start: {e}"))?;
         let log = Arc::new(Mutex::new(Vec::new()));
         if let Some(e) = child.stderr.take() {
             let log = log.clone();
@@ -178,6 +199,7 @@ impl Brain {
         }
         let b = Brain {
             child: Mutex::new(child),
+            _keeper: keeper,
             port,
             key,
             model: model.to_path_buf(),
@@ -239,6 +261,10 @@ impl Brain {
         read_response(BufReader::new(s))
     }
 
+    fn stopped(&self) -> bool {
+        !matches!(self.child.lock().unwrap().try_wait(), Ok(None))
+    }
+
     /// Ask about the film. `picture` is a JPEG of the frame on screen.
     pub fn ask(
         &self,
@@ -271,22 +297,28 @@ impl Brain {
                 "type": "object",
                 "properties": {
                     "say": {"type": "string", "maxLength": 1500},
-                    "do": {"type": "array", "maxItems": 8, "items": {
-                        "type": "object",
-                        "properties": {"cmd": {"type": "string"}},
-                        "required": ["cmd"],
-                        "additionalProperties": true
-                    }}
+                    "do": {"type": "array", "maxItems": 8, "items": proposal_schema(film)}
                 },
                 "required": ["say", "do"]
             }}}
         });
-        let (code, text) = self.http(
-            "POST",
-            "/v1/chat/completions",
-            &body.to_string(),
-            Duration::from_secs(600),
-        )?;
+        let (code, text) = self
+            .http(
+                "POST",
+                "/v1/chat/completions",
+                &body.to_string(),
+                Duration::from_secs(600),
+            )
+            .map_err(|e| {
+                if self.stopped() {
+                    format!(
+                        "the model stopped ({}). Eject it and load it again",
+                        self.last_error()
+                    )
+                } else {
+                    e
+                }
+            })?;
         let v: Value = serde_json::from_str(&text)
             .map_err(|_| "the model's answer was garbled".to_string())?;
         if code != 200 {
@@ -297,6 +329,167 @@ impl Brain {
         }
         let content = v["choices"][0]["message"]["content"].as_str().unwrap_or("");
         Ok(read_answer(content, film))
+    }
+}
+
+/// The shape a proposal must have: one of the real commands, with real clip
+/// ids. llama.cpp can't generate anything else, so small models can't invent
+/// commands (what they say is still checked in `read_answer`).
+pub fn proposal_schema(film: &Project) -> Value {
+    let all: Vec<u64> = Project::all_tracks()
+        .into_iter()
+        .flat_map(|t| film.track(t).clips.iter().map(|c| c.id))
+        .collect();
+    let some = |f: &dyn Fn(&ClipKind) -> bool| -> Vec<u64> {
+        all.iter()
+            .copied()
+            .filter(|id| film.find(*id).is_some_and(|(_, c)| f(&c.kind)))
+            .collect()
+    };
+    let titles = some(&|k| matches!(k, ClipKind::Title(_)));
+    let media = some(&|k| matches!(k, ClipKind::Media { .. }));
+    let scenes: Vec<u64> = film.video.clips.iter().map(|c| c.id).collect();
+    let num = |lo: f64, hi: f64| json!({"type": "number", "minimum": lo, "maximum": hi});
+    let end = film.duration().ceil().max(1.0);
+    let time = num(0.0, end);
+    let bit = json!({"type": "boolean"});
+    let text = json!({"type": "string", "maxLength": 200});
+    let fx = json!({"type": "object", "minProperties": 1, "additionalProperties": false, "properties": {
+        "fade_in": num(0.0, 10.0), "fade_out": num(0.0, 10.0),
+        "sound_fade_in": num(0.0, 10.0), "sound_fade_out": num(0.0, 10.0),
+        "rotate": {"enum": [0, 90, 180, 270]}, "flip_h": bit, "flip_v": bit,
+        "zoom": num(0.1, 4.0), "opacity": num(0.0, 1.0),
+        "motion": {"enum": ["none", "slow_zoom_in", "slow_zoom_out", "pulse", "shake"]},
+        "remove_voice": bit,
+        "spatial": {"type": "object", "additionalProperties": false, "properties": {
+            "blur": num(0.0, 100.0), "vhs": num(0.0, 100.0), "grain": num(0.0, 100.0),
+            "vignette": num(0.0, 100.0), "flash": bit
+        }}
+    }});
+    let anim = json!({"enum": ["none", "fade", "rise", "drift", "drop"]});
+    let mut v = Vec::new();
+    // (name, clips it can go on or None, needed fields, optional fields)
+    let mut add = |cmd: &str, ids: Option<&Vec<u64>>, need: Value, may: Value| {
+        let mut props = json!({"cmd": {"const": cmd}});
+        let mut req = vec![json!("cmd")];
+        if let Some(ids) = ids {
+            if ids.is_empty() {
+                return;
+            }
+            props["id"] = json!({"enum": ids});
+            req.push(json!("id"));
+        }
+        for (k, x) in need.as_object().into_iter().flatten() {
+            props[k] = x.clone();
+            req.push(json!(k));
+        }
+        for (k, x) in may.as_object().into_iter().flatten() {
+            props[k] = x.clone();
+        }
+        v.push(
+            json!({"type": "object", "properties": props, "required": req,
+                      "additionalProperties": false}),
+        );
+    };
+    let none = json!({});
+    add("delete", None, json!({"a": time, "b": time}), none.clone());
+    add("split", None, json!({"t": time}), none.clone());
+    add(
+        "speed",
+        None,
+        json!({"a": time, "b": time, "speed": num(0.1, 8.0)}),
+        none.clone(),
+    );
+    add(
+        "speed",
+        Some(&media),
+        json!({"speed": num(0.1, 8.0)}),
+        none.clone(),
+    );
+    add(
+        "set_duration",
+        Some(&all),
+        json!({"seconds": num(0.2, 600.0)}),
+        none.clone(),
+    );
+    let slide = num(-100.0, 100.0);
+    add(
+        "grade",
+        Some(&all),
+        none.clone(),
+        json!({
+            "temperature": slide, "tint": slide, "brightness": num(-3.0, 3.0), "shadows": slide,
+            "highlights": slide, "contrast": slide, "saturation": slide,
+            "style": {"enum": ["none", "black_white", "sepia", "vintage", "cinema", "cold"]}
+        }),
+    );
+    let later: Vec<u64> = scenes.iter().skip(1).copied().collect();
+    add(
+        "transition",
+        Some(&later),
+        json!({
+            "kind": {"enum": ["crossfade", "dip_black", "slide_left", "slide_up", "push", "zoom"]},
+            "seconds": num(0.2, 5.0)
+        }),
+        none.clone(),
+    );
+    add("fx", Some(&all), json!({"set": fx}), none.clone());
+    add(
+        "volume",
+        Some(&media),
+        none.clone(),
+        json!({"volume": num(0.0, 2.0), "muted": bit}),
+    );
+    add(
+        "green_screen",
+        Some(&media),
+        json!({"on": bit}),
+        none.clone(),
+    );
+    add(
+        "move_scene",
+        Some(&scenes),
+        json!({"to": time}),
+        none.clone(),
+    );
+    add("close_gaps", None, none.clone(), none.clone());
+    add(
+        "caption.add",
+        None,
+        json!({"start": time, "end": time, "text": text}),
+        none.clone(),
+    );
+    add(
+        "title.add",
+        None,
+        json!({"text": text, "over": bit}),
+        json!({
+            "at": time, "seconds": num(0.5, 60.0), "animation": anim
+        }),
+    );
+    add(
+        "title.edit",
+        Some(&titles),
+        json!({"text": text}),
+        none.clone(),
+    );
+    add(
+        "title.animate",
+        Some(&titles),
+        json!({"animation": anim}),
+        none,
+    );
+    json!({ "anyOf": v })
+}
+
+/// Would it go through? Tried on a copy, so nothing impossible is offered.
+fn works(c: &Command, film: &Project) -> bool {
+    match c {
+        // Has to read the footage: found out when it's applied.
+        Command::GreenScreen { .. } => true,
+        // Past the end there's nothing to split or take out.
+        Command::Split { t } | Command::Delete { a: t, .. } if *t >= film.duration() => false,
+        _ => matches!(commands::apply(&mut film.clone(), c, 0.0), Some(Ok(_))),
     }
 }
 
@@ -323,7 +516,7 @@ pub fn read_answer(content: &str, film: &Project) -> Answer {
             None => true,
         };
         match commands::parse(&item.to_string()) {
-            Ok(c) if commands::proposable(name) && real_clip => {
+            Ok(c) if commands::proposable(name) && real_clip && works(&c, film) => {
                 // Small models repeat themselves; half speed twice is quarter speed.
                 if !ans.proposals.contains(&c) {
                     ans.proposals.push(c)
@@ -506,6 +699,43 @@ mod tests {
         assert_eq!(read_answer(twice, &p).proposals.len(), 1);
         let a = read_answer("Just words.", &p);
         assert_eq!((a.say.as_str(), a.proposals.len()), ("Just words.", 0));
+    }
+
+    #[test]
+    fn the_schema_only_offers_real_commands_and_clips() {
+        let p = film();
+        let id = p.video.clips[0].id;
+        let s = proposal_schema(&p);
+        let list = s["anyOf"].as_array().unwrap();
+        assert!(list.len() > 8);
+        for v in list {
+            let name = v["properties"]["cmd"]["const"].as_str().unwrap();
+            assert!(commands::proposable(name), "{name}");
+            if let Some(ids) = v["properties"]["id"]["enum"].as_array() {
+                assert_eq!(ids, &[json!(id)], "{name}");
+            }
+        }
+        // One title: no speed for a clip, no transition into a first scene.
+        assert!(!s.to_string().contains("crossfade"));
+    }
+
+    #[test]
+    fn the_engine_outlives_the_thread_that_asked_for_it() {
+        let (mut child, keep) = std::thread::spawn(|| {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("30");
+            spawn_kept(c).unwrap()
+        })
+        .join()
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            matches!(child.try_wait(), Ok(None)),
+            "it died with the thread"
+        );
+        drop(keep);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(matches!(child.try_wait(), Ok(Some(_))), "it stayed behind");
     }
 
     #[test]

@@ -192,6 +192,9 @@ pub fn rebuild(app: &Rc<App>) {
         Tool::Assistant => assistant(app, &bx),
     }
     panel.set_child(Some(&bx));
+    if let Some(e) = find_named(bx.upcast_ref(), "ask") {
+        e.grab_focus();
+    }
     let p = panel.clone();
     glib::idle_add_local_once(move || {
         let a = p.vadjustment();
@@ -1142,7 +1145,10 @@ fn assistant(app: &Rc<App>, b: &gtk::Box) {
         w.set_margin_bottom(6);
         if !s.proposals.is_empty() {
             for p in &s.proposals {
-                let l = gtk::Label::new(Some(&format!("• {}", p.describe())));
+                let l = gtk::Label::new(Some(&format!(
+                    "• {}",
+                    p.describe_for(&app.state.borrow().project)
+                )));
                 l.set_wrap(true);
                 l.set_xalign(0.0);
                 l.set_margin_start(8);
@@ -1191,8 +1197,10 @@ fn assistant(app: &Rc<App>, b: &gtk::Box) {
             ask(&a, q);
         }
     });
+    // Focused once the panel is on screen (see `rebuild`); before that the
+    // typing would land on the timeline's shortcuts.
+    e.set_widget_name("ask");
     b.append(&e);
-    e.grab_focus();
     note(
         b,
         "Models make mistakes. This one only knows your clip list and captions, not the footage.",
