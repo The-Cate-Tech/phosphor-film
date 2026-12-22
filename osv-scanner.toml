@@ -1,0 +1,3 @@
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "Says chrono is no longer maintained; not a vulnerability. To be replaced."
