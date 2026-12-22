@@ -15,7 +15,7 @@
 //! only ever listens locally. Nothing is sent anywhere.
 
 use crate::edit::Scope;
-use crate::export::Preset;
+use crate::export::{Preset, Size};
 use crate::project::TrackRef;
 use crate::titles::{Animation, TitleKind};
 use serde::{Deserialize, Serialize};
@@ -83,7 +83,67 @@ pub enum Command {
         shadows: Option<f32>,
         #[serde(default)]
         highlights: Option<f32>,
+        #[serde(default)]
+        contrast: Option<f32>,
+        #[serde(default)]
+        saturation: Option<f32>,
+        #[serde(default)]
+        style: Option<crate::grade::Style>,
     },
+    /// Play a clip, or a stretch of the film, faster or slower.
+    Speed {
+        #[serde(default)]
+        id: Option<u64>,
+        #[serde(default)]
+        a: Option<f64>,
+        #[serde(default)]
+        b: Option<f64>,
+        speed: f64,
+    },
+    Transition {
+        id: u64,
+        /// null removes it.
+        kind: Option<crate::fx::TransitionKind>,
+        #[serde(default = "one_second")]
+        seconds: f64,
+    },
+    /// Change any of a clip's effects; names as in the project file.
+    Fx {
+        id: u64,
+        set: serde_json::Map<String, serde_json::Value>,
+    },
+    Volume {
+        id: u64,
+        #[serde(default)]
+        volume: Option<f64>,
+        #[serde(default)]
+        muted: Option<bool>,
+    },
+    GreenScreen {
+        id: u64,
+        #[serde(default = "yes")]
+        on: bool,
+    },
+    MoveScene {
+        id: u64,
+        to: f64,
+    },
+    CloseGaps,
+    /// Size in pixels, or neither to follow the footage.
+    Shape {
+        #[serde(default)]
+        width: Option<u32>,
+        #[serde(default)]
+        height: Option<u32>,
+    },
+    #[serde(rename = "caption.add")]
+    CaptionAdd {
+        start: f64,
+        end: f64,
+        text: String,
+    },
+    #[serde(rename = "caption.clear")]
+    CaptionClear,
     Lut {
         id: u64,
         /// Path to .cube/.lut, or null to remove.
@@ -125,6 +185,9 @@ pub enum Command {
         seconds: Option<f64>,
         #[serde(default)]
         animation: Option<Animation>,
+        /// True: over the picture, see-through. False: a card of its own.
+        #[serde(default)]
+        over: bool,
     },
     #[serde(rename = "title.edit")]
     TitleEdit {
@@ -147,6 +210,13 @@ pub enum Command {
         /// Anamorphic: store squeezed pixels with an aspect flag.
         #[serde(default)]
         keep_pixels: bool,
+        #[serde(default)]
+        size: Option<Size>,
+        /// Frames a second as [top, bottom], e.g. [24000,1001].
+        #[serde(default)]
+        fps: Option<(i32, i32)>,
+        #[serde(default)]
+        srt: bool,
     },
     Save {
         path: String,
@@ -155,6 +225,437 @@ pub enum Command {
         path: String,
     },
     Undo,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn one_second() -> f64 {
+    1.0
+}
+
+/// Things the assistant may propose. Nothing that opens, saves or writes
+/// files, plays, or reads the library: those stay with the person.
+const PROPOSABLE: &[&str] = &[
+    "cut",
+    "delete",
+    "split",
+    "set_duration",
+    "grade",
+    "speed",
+    "transition",
+    "fx",
+    "volume",
+    "green_screen",
+    "move_scene",
+    "close_gaps",
+    "shape",
+    "caption.add",
+    "caption.clear",
+    "title.add",
+    "title.edit",
+    "title.animate",
+];
+
+pub fn proposable(name: &str) -> bool {
+    PROPOSABLE.contains(&name)
+}
+
+impl Command {
+    /// What it will do, in words, for the assistant's Apply list.
+    pub fn describe(&self) -> String {
+        use Command::*;
+        match self {
+            Cut { a, b, .. } | Delete { a, b, .. } => format!("Take out {a:.1} s to {b:.1} s"),
+            Split { t } => format!("Split at {t:.1} s"),
+            SetDuration { id, seconds } => format!("Make clip {id} {seconds:.1} s long"),
+            Grade { id, .. } => format!("Change the look of clip {id}"),
+            Speed {
+                id: Some(id),
+                speed,
+                ..
+            } => format!("Play clip {id} at {speed}x speed"),
+            Speed {
+                a: Some(a),
+                b: Some(b),
+                speed,
+                ..
+            } => {
+                format!("Play {a:.1} s to {b:.1} s at {speed}x speed")
+            }
+            Transition {
+                id, kind: Some(k), ..
+            } => format!("{} into clip {id}", k.label()),
+            Transition { id, .. } => format!("Take the transition off clip {id}"),
+            Fx { id, set } => format!(
+                "Effects on clip {id}: {}",
+                set.keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+                    .replace('_', " ")
+            ),
+            Volume {
+                id,
+                muted: Some(true),
+                ..
+            } => format!("Mute clip {id}"),
+            Volume {
+                id,
+                volume: Some(v),
+                ..
+            } => format!("Volume of clip {id} to {:.0}%", v * 100.0),
+            GreenScreen { id, on } => {
+                format!(
+                    "Green screen {} for clip {id}",
+                    if *on { "on" } else { "off" }
+                )
+            }
+            MoveScene { id, to } => format!("Move scene {id} to {to:.1} s"),
+            CloseGaps => "Close the empty spaces".into(),
+            Shape {
+                width: Some(w),
+                height: Some(h),
+            } => format!("Make the film {w}×{h}"),
+            Shape { .. } => "Let the film follow the footage's shape".into(),
+            CaptionAdd { start, text, .. } => format!("Caption at {start:.1} s: “{text}”"),
+            CaptionClear => "Remove every caption".into(),
+            TitleAdd { text, .. } => format!("Add the title “{}”", text.replace('\n', " / ")),
+            TitleEdit { id, .. } => format!("Change title {id}"),
+            TitleAnimate { id, animation } => format!("Animate title {id}: {}", animation.label()),
+            _ => "Something else".into(),
+        }
+    }
+}
+
+/// Run a command that only changes the project. None = it isn't one of those
+/// (playback, files, clipboard): the window handles it. Buttons, Phosphor
+/// and the assistant's Apply all end up here.
+pub fn apply(
+    p: &mut crate::project::Project,
+    c: &Command,
+    playhead: f64,
+) -> Option<Result<serde_json::Value, String>> {
+    use crate::project::{Clip, ClipKind};
+    use serde_json::json;
+    fn clip(p: &mut crate::project::Project, id: u64) -> Result<&mut Clip, String> {
+        p.find_mut(id)
+            .map(|x| x.1)
+            .ok_or(format!("no clip with id {id}"))
+    }
+    fn time(t: f64) -> Result<f64, String> {
+        if t.is_finite() && (0.0..=360_000.0).contains(&t) {
+            Ok(t)
+        } else {
+            Err("that isn't a time in the film".into())
+        }
+    }
+    fn title(
+        p: &mut crate::project::Project,
+        id: u64,
+    ) -> Result<&mut crate::titles::TitleSpec, String> {
+        match &mut clip(p, id)?.kind {
+            ClipKind::Title(t) => Ok(t),
+            _ => Err("no title with that id".into()),
+        }
+    }
+    let r = (|| -> Result<serde_json::Value, String> {
+        Ok(match c.clone() {
+            Command::Delete { a, b, scope } => {
+                crate::edit::delete_range(p, time(a)?, time(b)?, scope);
+                json!(null)
+            }
+            Command::Split { t } => {
+                crate::edit::split_at(p, time(t)?, Scope::All);
+                json!(null)
+            }
+            Command::SetDuration { id, seconds } => {
+                json!(crate::edit::set_duration(p, id, time(seconds)?)?)
+            }
+            Command::Grade {
+                id,
+                temperature,
+                tint,
+                brightness,
+                shadows,
+                highlights,
+                contrast,
+                saturation,
+                style,
+            } => {
+                let g = &mut clip(p, id)?.grade;
+                for (v, to) in [
+                    (temperature, &mut g.temperature),
+                    (tint, &mut g.tint),
+                    (brightness, &mut g.brightness),
+                    (shadows, &mut g.shadows),
+                    (highlights, &mut g.highlights),
+                    (contrast, &mut g.contrast),
+                    (saturation, &mut g.saturation),
+                ] {
+                    if let Some(v) = v.filter(|v| v.is_finite()) {
+                        *to = v;
+                    }
+                }
+                if let Some(s) = style {
+                    g.style = s;
+                }
+                *g = g.clone().clamped();
+                json!(null)
+            }
+            Command::Lut { id, path, strength } => {
+                if let Some(f) = &path {
+                    crate::lut::load(std::path::Path::new(f)).map_err(|e| e.to_string())?;
+                }
+                let g = &mut clip(p, id)?.grade;
+                g.lut = path;
+                if let Some(s) = strength.filter(|s| s.is_finite()) {
+                    g.lut_strength = s.clamp(0.0, 1.0);
+                }
+                json!(null)
+            }
+            Command::Speed { id, a, b, speed } => match (id, a, b) {
+                (Some(id), _, _) => json!(crate::edit::set_speed(p, id, speed)?),
+                (None, Some(a), Some(b)) => {
+                    json!(crate::edit::set_speed_range(p, time(a)?, time(b)?, speed)?)
+                }
+                _ => return Err("say which clip (id) or which stretch (a and b)".into()),
+            },
+            Command::Transition { id, kind, seconds } => {
+                json!(crate::edit::set_transition(p, id, kind, time(seconds)?)?)
+            }
+            Command::Fx { id, set } => {
+                // Speed and transitions change the film's timing: those have
+                // commands of their own.
+                for k in ["speed", "transition"] {
+                    if set.contains_key(k) {
+                        return Err(format!("use the {k} command for that"));
+                    }
+                }
+                let c = clip(p, id)?;
+                let mut v = serde_json::to_value(&c.fx).map_err(|e| e.to_string())?;
+                for (k, new) in set {
+                    match (v.get_mut(&k), new) {
+                        (None, _) => return Err(format!("there's no effect called {k}")),
+                        // {"spatial": {"vhs": 50}} keeps the other settings.
+                        (Some(serde_json::Value::Object(old)), serde_json::Value::Object(n)) => {
+                            for (k2, x) in n {
+                                old.insert(k2, x);
+                            }
+                        }
+                        (Some(old), n) => *old = n,
+                    }
+                }
+                c.fx = serde_json::from_value::<crate::fx::ClipFx>(v)
+                    .map_err(|e| format!("that setting doesn't fit: {e}"))?
+                    .clamped();
+                json!(null)
+            }
+            Command::Volume { id, volume, muted } => {
+                let c = clip(p, id)?;
+                if let Some(v) = volume.filter(|v| v.is_finite()) {
+                    c.volume = v.clamp(0.0, 2.0);
+                }
+                if let Some(m) = muted {
+                    c.muted = m;
+                }
+                json!(null)
+            }
+            Command::GreenScreen { id, on } => {
+                let c = clip(p, id)?;
+                c.grade.key = if on { Some(find_screen(c)?) } else { None };
+                json!(c.grade.key)
+            }
+            Command::MoveScene { id, to } => {
+                crate::edit::move_scene(p, id, time(to)?)?;
+                json!(null)
+            }
+            Command::CloseGaps => json!(crate::edit::close_gaps(p)),
+            Command::Shape { width, height } => {
+                match (width, height) {
+                    (Some(w), Some(h)) => p.set_shape(Some((w, h))),
+                    (None, None) => p.set_shape(None),
+                    _ => return Err("give both width and height, or neither".into()),
+                }
+                json!([p.canvas.width, p.canvas.height])
+            }
+            Command::CaptionAdd { start, end, text } => {
+                let (start, end) = (time(start)?, time(end)?);
+                if end <= start || text.trim().is_empty() {
+                    return Err("a caption needs words and an end after its start".into());
+                }
+                p.captions
+                    .push(crate::captions::Caption { start, end, text });
+                p.captions.sort_by(|a, b| a.start.total_cmp(&b.start));
+                json!(null)
+            }
+            Command::CaptionClear => {
+                p.captions.clear();
+                json!(null)
+            }
+            Command::Desqueeze {
+                id,
+                factor,
+                lens_coverage,
+                footage_area,
+                crop_to_aspect,
+            } => {
+                squeeze_ok(factor)?;
+                let d = &mut clip(p, id)?.desqueeze;
+                d.factor = factor;
+                if let Some(v) = lens_coverage {
+                    d.lens_coverage = v;
+                }
+                if let Some(v) = footage_area {
+                    d.footage_area = v;
+                }
+                d.crop_to_aspect = crop_to_aspect.filter(|a| (0.3..=5.0).contains(a));
+                json!(null)
+            }
+            Command::DesqueezeAll {
+                factor,
+                lens_coverage,
+                footage_area,
+            } => {
+                squeeze_ok(factor)?;
+                let mut d = crate::desqueeze::Desqueeze {
+                    factor,
+                    ..Default::default()
+                };
+                if let Some(v) = lens_coverage {
+                    d.lens_coverage = v;
+                }
+                if let Some(v) = footage_area {
+                    d.footage_area = v;
+                }
+                let mut n = 0;
+                for c in p.video.clips.iter_mut() {
+                    if matches!(
+                        c.kind,
+                        ClipKind::Media {
+                            has_video: true,
+                            ..
+                        }
+                    ) {
+                        c.desqueeze = d.clone();
+                        n += 1;
+                    }
+                }
+                p.lens = (factor > 1.0).then_some(d);
+                json!({ "clips": n })
+            }
+            Command::TitleAdd {
+                text,
+                kind,
+                font,
+                at,
+                seconds,
+                animation,
+                over,
+            } => {
+                let mut spec = match kind {
+                    Some(TitleKind::Credits) => crate::titles::TitleSpec::credits(&text),
+                    _ => crate::titles::TitleSpec {
+                        text,
+                        ..Default::default()
+                    },
+                };
+                if let Some(f) = font {
+                    spec.font_family = f;
+                }
+                if let Some(a) = animation {
+                    spec.animation = a;
+                }
+                if over {
+                    spec.background = 0;
+                }
+                let at = time(at.unwrap_or(playhead))?;
+                let secs = time(seconds.unwrap_or(5.0))?.max(0.2);
+                let track = if over {
+                    TrackRef::Overlay(0)
+                } else {
+                    TrackRef::Video
+                };
+                let id =
+                    crate::edit::add_clip(p, track, Clip::new(ClipKind::Title(spec), at, secs), at);
+                json!({ "id": id })
+            }
+            Command::TitleEdit {
+                id,
+                text,
+                font,
+                size,
+            } => {
+                let t = title(p, id)?;
+                if let Some(v) = text {
+                    t.text = v;
+                }
+                if let Some(v) = font {
+                    t.font_family = v;
+                }
+                if let Some(v) = size.filter(|v| v.is_finite()) {
+                    t.size = v.clamp(0.02, 0.3);
+                }
+                json!(null)
+            }
+            Command::TitleAnimate { id, animation } => {
+                title(p, id)?.animation = animation;
+                json!(null)
+            }
+            _ => return Err(NOT_AN_EDIT.into()),
+        })
+    })();
+    match r {
+        Err(e) if e == NOT_AN_EDIT => None,
+        r => Some(r),
+    }
+}
+
+const NOT_AN_EDIT: &str = "\0not an edit";
+
+fn squeeze_ok(f: f64) -> Result<(), String> {
+    use crate::desqueeze::{MAX_FACTOR, MIN_FACTOR};
+    if f == 1.0 || (MIN_FACTOR..=MAX_FACTOR).contains(&f) {
+        Ok(())
+    } else {
+        Err("factor must be 1.0 (off) or 1.01 to 3.00".into())
+    }
+}
+
+/// Look at the clip's own frames for the colour of its screen.
+pub fn find_screen(c: &crate::project::Clip) -> Result<crate::grade::ChromaKey, String> {
+    use crate::project::ClipKind;
+    let (path, times) = match &c.kind {
+        ClipKind::Media {
+            path,
+            has_video: true,
+            ..
+        } => {
+            let len = c.duration * c.speed();
+            (path, vec![c.inpoint + len * 0.1, c.inpoint + len * 0.5])
+        }
+        ClipKind::Image { path, .. } => (path, vec![0.0]),
+        _ => return Err("only videos and pictures have a green screen".into()),
+    };
+    let mut why = None;
+    for t in times {
+        match crate::media::frame_at(std::path::Path::new(path), t, 320) {
+            Ok(f) => {
+                if let Some(color) = crate::grade::ChromaKey::detect(&f.rgb) {
+                    return Ok(crate::grade::ChromaKey {
+                        color,
+                        ..Default::default()
+                    });
+                }
+            }
+            Err(e) => why = Some(e),
+        }
+    }
+    Err(why.unwrap_or(
+        "Film couldn't find a green or blue screen around the edges of this clip. Light it evenly, or pick the colour yourself."
+            .into(),
+    ))
 }
 
 fn all() -> Scope {
@@ -242,8 +743,58 @@ pub fn catalogue() -> Vec<(&'static str, &'static str, &'static str)> {
         ),
         (
             "grade",
-            "White balance, brightness (stops), shadows, highlights.",
+            "White balance, brightness (stops), shadows, highlights, contrast, saturation; style: none, black_white, sepia, vintage, cinema, cold.",
             r#"{"cmd":"grade","id":2,"temperature":15,"brightness":0.3,"shadows":20}"#,
+        ),
+        (
+            "speed",
+            "Slow motion or fast forward for a clip (id) or a stretch (a to b), 0.1 to 8.",
+            r#"{"cmd":"speed","a":3,"b":5,"speed":0.5}"#,
+        ),
+        (
+            "transition",
+            "Bring a clip in over the one before: crossfade, dip_black, slide_left, slide_up, push, zoom. null removes it.",
+            r#"{"cmd":"transition","id":2,"kind":"crossfade","seconds":1}"#,
+        ),
+        (
+            "fx",
+            "Effects: fade_in, fade_out, sound_fade_in, sound_fade_out (seconds), crop [left,top,right,bottom] as shares, rotate (90/180/270), flip_h, flip_v, zoom, pos [x,y], opacity, motion (none, slow_zoom_in, slow_zoom_out, pulse, shake), spatial {blur, vhs, grain, vignette 0-100, flash}, remove_voice.",
+            r#"{"cmd":"fx","id":2,"set":{"fade_in":1,"motion":"slow_zoom_in","spatial":{"vhs":60}}}"#,
+        ),
+        (
+            "volume",
+            "A clip's loudness (0 to 2) or mute.",
+            r#"{"cmd":"volume","id":2,"volume":1.5}"#,
+        ),
+        (
+            "green_screen",
+            "Take the green or blue screen out of a clip.",
+            r#"{"cmd":"green_screen","id":2,"on":true}"#,
+        ),
+        (
+            "move_scene",
+            "Put a scene somewhere else in the film.",
+            r#"{"cmd":"move_scene","id":3,"to":0}"#,
+        ),
+        (
+            "close_gaps",
+            "Close every empty space between scenes.",
+            r#"{"cmd":"close_gaps"}"#,
+        ),
+        (
+            "shape",
+            "The film's shape in pixels, e.g. 2160x3840 for Shorts.",
+            r#"{"cmd":"shape","width":2160,"height":3840}"#,
+        ),
+        (
+            "caption.add",
+            "Add one caption.",
+            r#"{"cmd":"caption.add","start":1,"end":3,"text":"Hello"}"#,
+        ),
+        (
+            "caption.clear",
+            "Remove every caption.",
+            r#"{"cmd":"caption.clear"}"#,
         ),
         (
             "lut",
@@ -267,8 +818,8 @@ pub fn catalogue() -> Vec<(&'static str, &'static str, &'static str)> {
         ),
         (
             "title.add",
-            "Add a title card or credits.",
-            r#"{"cmd":"title.add","text":"Phosphor Film","font":"Inter","seconds":5,"animation":"rise"}"#,
+            "Add words: over the picture (over: true), as a card, or credits (kind: \"Credits\").",
+            r#"{"cmd":"title.add","text":"Phosphor Film","font":"Inter","seconds":5,"animation":"rise","over":true}"#,
         ),
         (
             "title.edit",
@@ -282,8 +833,8 @@ pub fn catalogue() -> Vec<(&'static str, &'static str, &'static str)> {
         ),
         (
             "export",
-            "Export with a preset.",
-            r#"{"cmd":"export","path":"/home/me/Videos/film.mkv","preset":{"preset":"jellyfin","hevc":true},"keep_pixels":false}"#,
+            "Export with a preset: web, avi, gif, jellyfin, blu_ray_player, blu_ray_archive, sound.",
+            r#"{"cmd":"export","path":"/home/me/Videos/film.mkv","preset":{"preset":"web"},"size":"1080p"}"#,
         ),
         (
             "save",
@@ -416,6 +967,73 @@ mod tests {
             let back = serde_json::to_value(&c).unwrap();
             assert_eq!(back["cmd"], name, "{name}");
         }
+    }
+
+    #[test]
+    fn every_proposal_is_real_and_has_words() {
+        let cat = catalogue();
+        for name in PROPOSABLE {
+            let ex = cat
+                .iter()
+                .find(|c| c.0 == *name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .2;
+            assert_ne!(parse(ex).unwrap().describe(), "Something else", "{name}");
+        }
+        for bad in ["export", "save", "open", "add_media", "lut", "undo"] {
+            assert!(!proposable(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn edits_from_the_bus_are_checked() {
+        use crate::project::{Clip, ClipKind, Project};
+        let mut p = Project::default();
+        let kind = ClipKind::Media {
+            path: "/x.mov".into(),
+            has_video: true,
+            has_audio: true,
+            src_w: 1920,
+            src_h: 1080,
+            src_duration: 20.0,
+        };
+        let id = crate::edit::add_clip(&mut p, TrackRef::Video, Clip::new(kind, 0.0, 10.0), 0.0);
+        let mut go = |j: String| apply(&mut p, &parse(&j).unwrap(), 2.0);
+        assert!(go(r#"{"cmd":"play"}"#.into()).is_none());
+        let fx = |set: &str| format!(r#"{{"cmd":"fx","id":{id},"set":{set}}}"#);
+        go(fx(r#"{"fade_in":1,"spatial":{"vhs":500}}"#))
+            .unwrap()
+            .unwrap();
+        go(fx(r#"{"spatial":{"grain":20}}"#)).unwrap().unwrap();
+        for bad in [
+            fx(r#"{"sparkle":1}"#),
+            fx(r#"{"fade_in":"long"}"#),
+            fx(r#"{"speed":2}"#),
+            r#"{"cmd":"fx","id":99,"set":{}}"#.to_string(),
+            r#"{"cmd":"speed","speed":2}"#.to_string(),
+            r#"{"cmd":"title.add","text":"x","at":-4}"#.to_string(),
+            r#"{"cmd":"shape","width":100}"#.to_string(),
+            r#"{"cmd":"caption.add","start":3,"end":2,"text":"x"}"#.to_string(),
+        ] {
+            assert!(go(bad.clone()).unwrap().is_err(), "{bad}");
+        }
+        go(r#"{"cmd":"speed","a":2,"b":4,"speed":0.5}"#.into())
+            .unwrap()
+            .unwrap();
+        go(r#"{"cmd":"title.add","text":"Hi","over":true}"#.into())
+            .unwrap()
+            .unwrap();
+        go(r#"{"cmd":"shape","width":2160,"height":3840}"#.into())
+            .unwrap()
+            .unwrap();
+        let f = &p.video.clips[0].fx;
+        assert_eq!(
+            (f.fade_in, f.spatial.vhs, f.spatial.grain),
+            (1.0, 100.0, 20.0)
+        );
+        assert!((p.video.end() - 12.0).abs() < 1e-6);
+        assert_eq!(p.overlay[0].clips[0].start, 2.0);
+        assert!(p.is_vertical());
     }
 
     #[test]

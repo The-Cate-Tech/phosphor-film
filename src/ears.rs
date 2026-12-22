@@ -223,7 +223,14 @@ pub fn listen(
         Ears::WhisperCpp { exe, model } => {
             let mut c = Command::new(exe);
             c.arg("-m").arg(model).arg("-f").arg(&wav);
-            c.args(["-l", if language.is_empty() { "auto" } else { language }]);
+            c.args([
+                "-l",
+                if language.is_empty() {
+                    "auto"
+                } else {
+                    language
+                },
+            ]);
             let mut heard = run(c, cancel, |line| {
                 let h = whisper_cpp_line(line)?;
                 progress(0.1 + 0.9 * (h.end / dur).clamp(0.0, 1.0), &h.text);
@@ -270,7 +277,10 @@ fn loudness(wav: &Path) -> Vec<f32> {
 fn tighten(loud: &[f32], a: f64, b: f64) -> (f64, f64) {
     let peak = loud.iter().copied().fold(0.0, f32::max);
     let floor = (peak * 0.04).max(0.003);
-    let (i, j) = ((a / STEP) as usize, ((b / STEP).ceil() as usize).min(loud.len()));
+    let (i, j) = (
+        (a / STEP) as usize,
+        ((b / STEP).ceil() as usize).min(loud.len()),
+    );
     if i >= j {
         return (a, b);
     }
@@ -419,7 +429,10 @@ mod tests {
         assert!(c.iter().all(|c| c.end - c.start <= MAX_SECS + 0.5));
         assert!(c.windows(2).all(|w| w[0].end <= w[1].start + 1e-9));
         assert_eq!(
-            c.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" "),
+            c.iter()
+                .map(|c| c.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
             text
         );
     }
@@ -432,6 +445,8 @@ mod tests {
             text: t.into(),
             words: vec![],
         };
-        assert!(to_captions(&[quiet(" [BLANK_AUDIO]"), quiet("(music)"), quiet(" ...")]).is_empty());
+        assert!(
+            to_captions(&[quiet(" [BLANK_AUDIO]"), quiet("(music)"), quiet(" ...")]).is_empty()
+        );
     }
 }

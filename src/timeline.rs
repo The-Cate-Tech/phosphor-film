@@ -46,7 +46,8 @@ impl Frame {
     /// What text sizes are a share of: the height, or the width of a
     /// vertical film, so words keep their size against the screen.
     fn text_unit(&self) -> u32 {
-        self.out_h.min((self.out_w as f64 * self.sy / self.sx) as u32)
+        self.out_h
+            .min((self.out_w as f64 * self.sy / self.sx) as u32)
     }
 
     /// `par` > 1 means output pixels are shown `par` times wider than tall
@@ -478,28 +479,41 @@ impl Engine {
                 layer.add_clip(&clip).map_err(|e| e.to_string())?;
                 let h = frame.out_h;
                 let _ = clip.set_child_property("text", plain(&spec.text).to_value());
-                let _ = clip.set_child_property("font-desc", spec.font_desc(frame.text_unit()).to_value());
+                let _ = clip
+                    .set_child_property("font-desc", spec.font_desc(frame.text_unit()).to_value());
                 let _ = clip.set_child_property("color", spec.color.to_value());
                 let _ = clip.set_child_property("foreground-color", spec.background.to_value());
-                set_enum_child(
-                    clip.upcast_ref(),
-                    "halignment",
-                    match spec.halign {
-                        crate::titles::HAlign::Left => "left",
-                        crate::titles::HAlign::Center => "center",
-                        crate::titles::HAlign::Right => "right",
-                    },
-                );
-                let valign = if spec.kind == TitleKind::Credits {
-                    "top"
+                // Margins as shares of the frame, so the preview, a 720p and a
+                // 4K export all look alike (padding would be in pixels).
+                let el: &ges::TimelineElement = clip.upcast_ref();
+                set_enum_child(el, "halignment", "position");
+                let x = match spec.halign {
+                    crate::titles::HAlign::Left => 0.05,
+                    crate::titles::HAlign::Center => 0.5,
+                    crate::titles::HAlign::Right => 0.95,
+                };
+                let _ = clip.set_child_property("xpos", x.to_value());
+                set_enum_child(el, "valignment", "position");
+                let y = if spec.kind == TitleKind::Credits {
+                    0.0
                 } else {
                     match spec.valign {
-                        VAlign::Top => "top",
-                        VAlign::Center => "center",
-                        VAlign::Bottom => "bottom",
+                        VAlign::Top => 0.08,
+                        VAlign::Center => 0.5,
+                        VAlign::Bottom => 0.9,
                     }
                 };
-                set_enum_child(clip.upcast_ref(), "valignment", valign);
+                let _ = clip.set_child_property("ypos", y.to_value());
+                if let Some(o) = overlay_of(clip.upcast_ref()) {
+                    o.set_property_from_str(
+                        "line-alignment",
+                        match spec.halign {
+                            crate::titles::HAlign::Left => "left",
+                            crate::titles::HAlign::Center => "center",
+                            crate::titles::HAlign::Right => "right",
+                        },
+                    );
+                }
                 if spec.boxed {
                     if let Some(o) = overlay_of(clip.upcast_ref()) {
                         o.set_property("shaded-background", true);
@@ -1263,6 +1277,56 @@ pub fn render(
         prepare_element(&el, plan);
     }
     Ok(eng)
+}
+
+/// The finished picture at `t`, effects and all, as a small JPEG (for the
+/// assistant). Never on the GUI thread.
+pub fn frame_jpeg(p: &Project, t: f64, max_w: u32) -> Result<Vec<u8>, String> {
+    let mut eng = Engine::with_tracks(false, true, false)?;
+    let (w, h) = crate::desqueeze::fit_within(
+        p.canvas.width,
+        p.canvas.height,
+        max_w.max(16),
+        max_w.max(16),
+    );
+    eng.set_output(w, h, p.canvas.fps_num, p.canvas.fps_den);
+    eng.rebuild(p)?;
+    let bin = gst::parse::bin_from_description(
+        "videoconvert ! jpegenc quality=88 ! appsink name=out sync=false max-buffers=1",
+        true,
+    )
+    .map_err(|e| e.to_string())?;
+    let sink = bin
+        .by_name("out")
+        .and_then(|e| e.downcast::<gst_app::AppSink>().ok())
+        .ok_or("no sink")?;
+    eng.pipeline.set_property("video-sink", &bin);
+    let r = (|| {
+        eng.pipeline
+            .set_mode(ges::PipelineFlags::VIDEO_PREVIEW)
+            .map_err(|e| e.to_string())?;
+        eng.pipeline
+            .set_state(gst::State::Paused)
+            .map_err(|_| "the film can't be shown".to_string())?;
+        let wait = gst::ClockTime::from_seconds(20);
+        eng.pipeline
+            .state(wait)
+            .0
+            .map_err(|_| "the film can't be shown".to_string())?;
+        // The very last instant has no frame of its own.
+        let last = (p.duration() - p.canvas.frame() * 1.5).max(0.0);
+        eng.seek(t.clamp(0.0, last), true);
+        eng.pipeline
+            .state(wait)
+            .0
+            .map_err(|_| "couldn't go to that moment".to_string())?;
+        let s = sink.try_pull_preroll(wait).ok_or("no picture there")?;
+        let b = s.buffer().ok_or("no picture there")?;
+        let jpg = b.map_readable().map_err(|e| e.to_string())?.to_vec();
+        Ok(jpg)
+    })();
+    eng.stop();
+    r
 }
 
 /// Run an export to completion on the current thread (used by `--export`

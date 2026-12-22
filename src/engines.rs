@@ -126,12 +126,15 @@ pub fn ears(extra_model: Option<&Path>) -> Vec<Ears> {
             models.extend(here);
         }
         models.dedup();
-        v.extend(models.into_iter().filter(|m| m.is_file()).map(|model| {
-            Ears::WhisperCpp {
-                exe: exe.clone(),
-                model,
-            }
-        }));
+        v.extend(
+            models
+                .into_iter()
+                .filter(|m| m.is_file())
+                .map(|model| Ears::WhisperCpp {
+                    exe: exe.clone(),
+                    model,
+                }),
+        );
     }
     v
 }
@@ -165,8 +168,12 @@ mod tests {
         exe(&d.path().join("b200-cuda/llama-server"));
         std::fs::create_dir_all(d.path().join("b300-broken")).unwrap();
         std::fs::write(d.path().join("b300-broken/llama-server"), "").unwrap();
-        assert!(llama_server_in(d.path()).unwrap().ends_with("b200-cuda/llama-server"));
+        assert!(llama_server_in(d.path())
+            .unwrap()
+            .ends_with("b200-cuda/llama-server"));
         exe(&d.path().join("current/llama-server"));
-        assert!(llama_server_in(d.path()).unwrap().ends_with("current/llama-server"));
+        assert!(llama_server_in(d.path())
+            .unwrap()
+            .ends_with("current/llama-server"));
     }
 }

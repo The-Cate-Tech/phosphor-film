@@ -2,16 +2,18 @@
 // Copyright (C) 2026 Dennis Walter Godowsky
 //! The right-hand panel: settings for the selected clip.
 //!
-//!   Video / picture   Look (LUT, white balance, brightness, shadows,
-//!                     highlights) and Anamorphic (desqueeze)
-//!   Sound             Volume, mute, sync to camera sound
+//!   Video / picture   Speed, Look (LUT, white balance, sliders, styles),
+//!                     Frame and movement, Green screen and background,
+//!                     Effects, Anamorphic (desqueeze)
+//!   Sound             Volume, fades, voice removal, sync to camera sound
 //!   Title / credits   Words, font, size, colours, animation
 //!
 //! Rebuilt whenever the selection changes; sliders edit live.
 
 use super::App;
 use crate::desqueeze::{self, Coverage, Direction};
-use crate::grade::GradeParams;
+use crate::fx::{Background, Behind, ClipFx, Motion, TransitionKind};
+use crate::grade::{GradeParams, Style};
 use crate::project::{ClipKind, TrackRef};
 use crate::titles::{Animation, HAlign, TitleKind, TitleSpec, VAlign};
 use adw::prelude::*;
@@ -83,6 +85,594 @@ pub fn labelled(label: &str, w: &impl IsA<gtk::Widget>) -> gtk::Box {
     b
 }
 
+/// A group of settings that folds, and stays the way it was left.
+fn group(app: &Rc<App>, panel: &gtk::Box, key: &'static str, title: &str) -> gtk::Box {
+    let bx = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    bx.set_margin_top(8);
+    bx.set_margin_bottom(6);
+    let l = gtk::Label::new(Some(title));
+    l.add_css_class("heading");
+    let e = gtk::Expander::new(None);
+    e.set_label_widget(Some(&l));
+    e.set_child(Some(&bx));
+    e.set_expanded(app.open_groups.borrow().contains(key));
+    let a = app.clone();
+    e.connect_expanded_notify(move |e| {
+        let mut g = a.open_groups.borrow_mut();
+        if e.is_expanded() {
+            g.insert(key.into());
+        } else {
+            g.remove(key);
+        }
+    });
+    panel.append(&e);
+    bx
+}
+
+/// A slider on one number of a clip's effects.
+#[allow(clippy::too_many_arguments)]
+fn fx_slider(
+    app: &Rc<App>,
+    id: u64,
+    label: &str,
+    lo: f64,
+    hi: f64,
+    step: f64,
+    v: f64,
+    set: fn(&mut ClipFx, f64),
+) -> gtk::Box {
+    let a = app.clone();
+    let key = format!("fx{id}{label}");
+    slider(label, lo, hi, step, v, move |v| {
+        a.edit_live(&key, true, move |p| {
+            if let Some((_, c)) = p.find_mut(id) {
+                set(&mut c.fx, v);
+            }
+        });
+    })
+}
+
+fn switch(on: bool, f: impl Fn(bool) + 'static) -> gtk::Switch {
+    let s = gtk::Switch::new();
+    s.set_active(on);
+    s.set_valign(gtk::Align::Center);
+    s.connect_active_notify(move |s| f(s.is_active()));
+    s
+}
+
+fn edit_clip(app: &Rc<App>, id: u64, f: impl FnOnce(&mut crate::project::Clip)) {
+    app.edit(|p| {
+        if let Some((_, c)) = p.find_mut(id) {
+            f(c);
+        }
+    });
+}
+
+fn speed_section(app: &Rc<App>, panel: &gtk::Box, id: u64, speed: f64) {
+    let bx = group(app, panel, "speed", "Speed");
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    row.add_css_class("linked");
+    for s in [0.25, 0.5, 1.0, 2.0, 4.0] {
+        let b = gtk::ToggleButton::with_label(&format!("{:.0}%", s * 100.0));
+        b.set_active((s - speed).abs() < 1e-6);
+        b.set_hexpand(true);
+        let a = app.clone();
+        b.connect_clicked(move |_| {
+            if let Err(e) = a.edit(|p| crate::edit::set_speed(p, id, s)) {
+                a.toast(&e);
+            }
+        });
+        row.append(&b);
+    }
+    bx.append(&row);
+    let spin = gtk::SpinButton::with_range(
+        crate::fx::MIN_SPEED * 100.0,
+        crate::fx::MAX_SPEED * 100.0,
+        5.0,
+    );
+    spin.set_value(speed * 100.0);
+    let a = app.clone();
+    spin.connect_value_changed(move |s| {
+        let v = s.value() / 100.0;
+        a.edit_live(&format!("speed{id}"), true, move |p| {
+            let _ = crate::edit::set_speed(p, id, v);
+        });
+    });
+    bx.append(&labelled("Exactly (percent)", &spin));
+    bx.append(&note(
+        "Sound follows along at its normal pitch. To change part of a clip, drag across it on the timeline and right-click.",
+    ));
+}
+
+fn frame_section(
+    app: &Rc<App>,
+    panel: &gtk::Box,
+    id: u64,
+    fx: &ClipFx,
+    overlay: bool,
+    dur: f64,
+    is_title: bool,
+) {
+    let bx = group(app, panel, "frame", "Frame, fades and movement");
+    let most = (dur / 2.0).clamp(0.2, 10.0);
+    bx.append(&fx_slider(
+        app,
+        id,
+        "Fade in (seconds)",
+        0.0,
+        most,
+        0.1,
+        fx.fade_in,
+        |f, v| f.fade_in = v,
+    ));
+    bx.append(&fx_slider(
+        app,
+        id,
+        "Fade out (seconds)",
+        0.0,
+        most,
+        0.1,
+        fx.fade_out,
+        |f, v| f.fade_out = v,
+    ));
+    bx.append(&fx_slider(
+        app,
+        id,
+        "Zoom",
+        0.1,
+        4.0,
+        0.01,
+        fx.zoom,
+        |f, v| f.zoom = v,
+    ));
+    bx.append(&fx_slider(
+        app,
+        id,
+        "Left ← → right",
+        -1.0,
+        1.0,
+        0.01,
+        fx.pos[0],
+        |f, v| f.pos[0] = v,
+    ));
+    bx.append(&fx_slider(
+        app,
+        id,
+        "Up ← → down",
+        -1.0,
+        1.0,
+        0.01,
+        fx.pos[1],
+        |f, v| f.pos[1] = v,
+    ));
+    if overlay {
+        // Corners in one click for picture-in-picture.
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        for (name, x, y) in [
+            ("↖", -1.0, -1.0),
+            ("↗", 1.0, -1.0),
+            ("↙", -1.0, 1.0),
+            ("↘", 1.0, 1.0),
+            ("Middle", 0.0, 0.0),
+        ] {
+            let b = gtk::Button::with_label(name);
+            b.set_hexpand(true);
+            let a = app.clone();
+            b.connect_clicked(move |_| {
+                edit_clip(&a, id, |c| {
+                    let gap = (1.0 - c.fx.zoom).max(0.0) / 2.0 - 0.02;
+                    c.fx.pos = [x * gap.max(0.0), y * gap.max(0.0)];
+                })
+            });
+            row.append(&b);
+        }
+        bx.append(&row);
+    }
+    let labels: Vec<&str> = Motion::ALL.iter().map(|m| m.label()).collect();
+    let cur = Motion::ALL
+        .iter()
+        .position(|m| *m == fx.motion)
+        .unwrap_or(0);
+    let a = app.clone();
+    bx.append(&labelled(
+        "Movement",
+        &dropdown(&labels, cur, move |i| {
+            edit_clip(&a, id, |c| c.fx.motion = Motion::ALL[i])
+        }),
+    ));
+    bx.append(&fx_slider(
+        app,
+        id,
+        "See-through",
+        0.0,
+        1.0,
+        0.01,
+        1.0 - fx.opacity,
+        |f, v| f.opacity = 1.0 - v,
+    ));
+    if is_title {
+        return;
+    }
+    let a = app.clone();
+    bx.append(&labelled(
+        "Fit",
+        &dropdown(
+            &["Usual", "Fill the frame", "Show all of it"],
+            match fx.fill {
+                None => 0,
+                Some(true) => 1,
+                Some(false) => 2,
+            },
+            move |i| edit_clip(&a, id, |c| c.fx.fill = [None, Some(true), Some(false)][i]),
+        ),
+    ));
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let turn = gtk::Button::with_label("Turn ↻");
+    turn.set_tooltip_text(Some("Turn a quarter clockwise"));
+    let a = app.clone();
+    turn.connect_clicked(move |_| edit_clip(&a, id, |c| c.fx.rotate = (c.fx.rotate + 90) % 360));
+    let fh = gtk::ToggleButton::with_label("Mirror");
+    fh.set_active(fx.flip_h);
+    let a = app.clone();
+    fh.connect_clicked(move |b| {
+        let v = b.is_active();
+        edit_clip(&a, id, |c| c.fx.flip_h = v)
+    });
+    let fv = gtk::ToggleButton::with_label("Upside down");
+    fv.set_active(fx.flip_v);
+    let a = app.clone();
+    fv.connect_clicked(move |b| {
+        let v = b.is_active();
+        edit_clip(&a, id, |c| c.fx.flip_v = v)
+    });
+    for b in [
+        turn.upcast_ref::<gtk::Widget>(),
+        fh.upcast_ref(),
+        fv.upcast_ref(),
+    ] {
+        b.set_hexpand(true);
+        row.append(b);
+    }
+    bx.append(&row);
+    const CROPS: [(&str, fn(&mut ClipFx, f64)); 4] = [
+        ("Crop left (%)", |f, v| f.crop[0] = v / 100.0),
+        ("Crop top (%)", |f, v| f.crop[1] = v / 100.0),
+        ("Crop right (%)", |f, v| f.crop[2] = v / 100.0),
+        ("Crop bottom (%)", |f, v| f.crop[3] = v / 100.0),
+    ];
+    for (i, (name, set)) in CROPS.into_iter().enumerate() {
+        bx.append(&fx_slider(
+            app,
+            id,
+            name,
+            0.0,
+            45.0,
+            0.5,
+            fx.crop[i] * 100.0,
+            set,
+        ));
+    }
+    let b = gtk::Button::with_label("Put the frame back to normal");
+    let a = app.clone();
+    b.connect_clicked(move |_| {
+        edit_clip(&a, id, |c| {
+            c.fx = ClipFx {
+                speed: c.fx.speed,
+                transition: c.fx.transition,
+                sound_fade_in: c.fx.sound_fade_in,
+                sound_fade_out: c.fx.sound_fade_out,
+                remove_voice: c.fx.remove_voice,
+                spatial: c.fx.spatial,
+                background: c.fx.background.clone(),
+                ..Default::default()
+            }
+        })
+    });
+    bx.append(&b);
+}
+
+fn screen_section(app: &Rc<App>, panel: &gtk::Box, id: u64, clip: &crate::project::Clip) {
+    let bx = group(app, panel, "screen", "Green screen and background");
+    match &clip.grade.key {
+        None => {
+            let b = gtk::Button::with_label("Take out the green screen");
+            b.add_css_class("suggested-action");
+            b.set_tooltip_text(Some("Finds the green or blue on its own"));
+            let a = app.clone();
+            b.connect_clicked(move |b| {
+                b.set_sensitive(false);
+                green_screen(&a, id);
+            });
+            bx.append(&b);
+        }
+        Some(k) => {
+            let k = *k;
+            let set = |f: fn(&mut crate::grade::ChromaKey, f64), name: &str, v: f32| {
+                let a = app.clone();
+                let key = format!("key{id}{name}");
+                slider(name, 0.0, 100.0, 1.0, v as f64, move |v| {
+                    a.edit_live(&key, true, move |p| {
+                        if let Some(k) = p.find_mut(id).and_then(|(_, c)| c.grade.key.as_mut()) {
+                            f(k, v);
+                        }
+                    });
+                })
+            };
+            bx.append(&set(
+                |k, v| k.strength = v as f32,
+                "How much to take out",
+                k.strength,
+            ));
+            bx.append(&set(
+                |k, v| k.softness = v as f32,
+                "Soft edges (hair)",
+                k.softness,
+            ));
+            bx.append(&set(
+                |k, v| k.spill = v as f32,
+                "Clean green off the person",
+                k.spill,
+            ));
+            let c = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
+            c.set_rgba(&gtk::gdk::RGBA::new(
+                ((k.color >> 16) & 255) as f32 / 255.0,
+                ((k.color >> 8) & 255) as f32 / 255.0,
+                (k.color & 255) as f32 / 255.0,
+                1.0,
+            ));
+            let a = app.clone();
+            c.connect_rgba_notify(move |b| {
+                let c = b.rgba();
+                let v = ((c.red() * 255.0) as u32) << 16
+                    | ((c.green() * 255.0) as u32) << 8
+                    | (c.blue() * 255.0) as u32;
+                edit_clip(&a, id, |c| {
+                    if let Some(k) = &mut c.grade.key {
+                        k.color = v;
+                    }
+                });
+            });
+            bx.append(&labelled("Screen colour", &c));
+            let b = gtk::Button::with_label("Put the green screen back");
+            let a = app.clone();
+            b.connect_clicked(move |_| edit_clip(&a, id, |c| c.grade.key = None));
+            bx.append(&b);
+        }
+    }
+    // What shows behind.
+    let choices = super::tools::backgrounds(app);
+    let mut items: Vec<String> = vec!["Nothing".into(), "A blurred copy of this clip".into()];
+    items.extend(choices.iter().map(|c| crate::library::nice_name(c)));
+    items.push("Choose a file…".into());
+    let cur = match clip.fx.background.as_ref().map(|b| &b.what) {
+        None => 0,
+        Some(Behind::Itself) => 1,
+        Some(Behind::Picture { path, .. } | Behind::Video { path, .. }) => choices
+            .iter()
+            .position(|c| c.to_string_lossy() == path.as_str())
+            .map(|i| i + 2)
+            .unwrap_or_else(|| {
+                items.insert(
+                    2 + choices.len(),
+                    crate::library::nice_name(std::path::Path::new(path)),
+                );
+                2 + choices.len()
+            }),
+    };
+    let n = items.len();
+    let a = app.clone();
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    bx.append(&labelled(
+        "Behind it",
+        &dropdown(&refs, cur, move |i| match i {
+            0 => edit_clip(&a, id, |c| c.fx.background = None),
+            1 => edit_clip(&a, id, |c| {
+                c.fx.background = Some(Background {
+                    what: Behind::Itself,
+                    blur: 60.0,
+                });
+                if c.grade.key.is_none() {
+                    c.fx.fill = Some(false);
+                }
+            }),
+            i if i + 1 == n => super::dialogs::pick_background(&a, id),
+            i if i - 2 < choices.len() => set_background(&a, id, choices[i - 2].clone()),
+            _ => {}
+        }),
+    ));
+    if let Some(b) = &clip.fx.background {
+        let a = app.clone();
+        bx.append(&slider(
+            "Blur the background",
+            0.0,
+            100.0,
+            1.0,
+            b.blur as f64,
+            move |v| {
+                a.edit_live(&format!("bgblur{id}"), true, move |p| {
+                    if let Some(b) = p.find_mut(id).and_then(|(_, c)| c.fx.background.as_mut()) {
+                        b.blur = v as f32;
+                    }
+                });
+            },
+        ));
+    }
+    let f = gtk::Button::with_label("My backgrounds folder…");
+    f.set_tooltip_text(Some(
+        "Pictures and videos in this folder show up in the list above",
+    ));
+    let a = app.clone();
+    f.connect_clicked(move |_| {
+        super::dialogs::pick_folder(&a, super::dialogs::Folder::Backgrounds)
+    });
+    bx.append(&f);
+}
+
+/// Look for the screen's colour off the GUI thread, then switch it on.
+pub fn green_screen(app: &Rc<App>, id: u64) {
+    let Some(c) = app.state.borrow().project.find(id).map(|(_, c)| c.clone()) else {
+        return;
+    };
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        let r = gio::spawn_blocking(move || crate::commands::find_screen(&c)).await;
+        match r {
+            Ok(Ok(k)) => {
+                edit_clip(&app, id, |c| c.grade.key = Some(k));
+                app.open_groups.borrow_mut().insert("screen".into());
+                rebuild(&app);
+                app.toast("The screen is out. Pick what goes behind on the right.");
+            }
+            Ok(Err(e)) => {
+                app.toast(&e);
+                rebuild(&app);
+            }
+            Err(_) => rebuild(&app),
+        }
+    });
+}
+
+/// Measure a background file, then put it behind the clip.
+pub fn set_background(app: &Rc<App>, id: u64, path: std::path::PathBuf) {
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        let p = path.clone();
+        let info = gio::spawn_blocking(move || crate::media::probe(&p)).await;
+        let what = match info {
+            Ok(Ok(i)) => match i.video {
+                Some(v) if i.is_image => Behind::Picture {
+                    path: path.display().to_string(),
+                    w: v.width,
+                    h: v.height,
+                },
+                Some(v) if i.duration > 0.0 => Behind::Video {
+                    path: path.display().to_string(),
+                    w: v.width,
+                    h: v.height,
+                    length: i.duration,
+                },
+                _ => {
+                    app.toast("That file has no picture in it");
+                    return;
+                }
+            },
+            Ok(Err(e)) => {
+                app.toast(&e);
+                return;
+            }
+            Err(_) => return,
+        };
+        edit_clip(&app, id, |c| {
+            let blur = c.fx.background.as_ref().map(|b| b.blur).unwrap_or(0.0);
+            c.fx.background = Some(Background { what, blur });
+        });
+    });
+}
+
+fn effects_section(app: &Rc<App>, panel: &gtk::Box, id: u64, fx: &ClipFx) {
+    let bx = group(app, panel, "effects", "Effects");
+    let s = &fx.spatial;
+    bx.append(&fx_slider(
+        app,
+        id,
+        "VHS tape",
+        0.0,
+        100.0,
+        1.0,
+        s.vhs as f64,
+        |f, v| f.spatial.vhs = v as f32,
+    ));
+    bx.append(&fx_slider(
+        app,
+        id,
+        "Film grain",
+        0.0,
+        100.0,
+        1.0,
+        s.grain as f64,
+        |f, v| f.spatial.grain = v as f32,
+    ));
+    bx.append(&fx_slider(
+        app,
+        id,
+        "Dark corners",
+        0.0,
+        100.0,
+        1.0,
+        s.vignette as f64,
+        |f, v| f.spatial.vignette = v as f32,
+    ));
+    bx.append(&fx_slider(
+        app,
+        id,
+        "Blur",
+        0.0,
+        100.0,
+        1.0,
+        s.blur as f64,
+        |f, v| f.spatial.blur = v as f32,
+    ));
+    let a = app.clone();
+    bx.append(&labelled(
+        "White flash at the start",
+        &switch(s.flash, move |v| {
+            edit_clip(&a, id, |c| c.fx.spatial.flash = v)
+        }),
+    ));
+}
+
+fn transition_section(app: &Rc<App>, panel: &gtk::Box, id: u64) {
+    let (first, over, kind) = {
+        let s = app.state.borrow();
+        let v = &s.project.video.clips;
+        let i = v.iter().position(|c| c.id == id).unwrap_or(0);
+        (
+            i == 0,
+            if i > 0 {
+                v[i - 1].end() - v[i].start
+            } else {
+                0.0
+            },
+            v.get(i).and_then(|c| c.fx.transition),
+        )
+    };
+    if first {
+        return;
+    }
+    let bx = group(app, panel, "transition", "How it comes in");
+    let mut items = vec!["Straight cut"];
+    items.extend(TransitionKind::ALL.iter().map(|k| k.label()));
+    let cur = kind
+        .and_then(|k| TransitionKind::ALL.iter().position(|x| *x == k))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let a = app.clone();
+    bx.append(&labelled(
+        "Transition",
+        &dropdown(&items, cur, move |i| {
+            let k = if i == 0 {
+                None
+            } else {
+                Some(TransitionKind::ALL[i - 1])
+            };
+            super::tools::put_transition(&a, id, k, if over > 0.05 { over } else { 1.0 });
+        }),
+    ));
+    if kind.is_some() {
+        let spin = gtk::SpinButton::with_range(0.1, 5.0, 0.1);
+        spin.set_digits(1);
+        spin.set_value(over);
+        let a = app.clone();
+        spin.connect_value_changed(move |s| {
+            let v = s.value();
+            a.edit_live(&format!("trans{id}"), true, move |p| {
+                let _ = crate::edit::set_transition(p, id, kind, v);
+            });
+        });
+        bx.append(&labelled("Seconds", &spin));
+    }
+}
+
 pub fn rebuild(app: &Rc<App>) {
     let Some(w) = app.w.get() else { return };
     let panel = w.inspector.clone();
@@ -120,20 +710,51 @@ pub fn rebuild(app: &Rc<App>) {
     }
     panel.append(&note(&info));
 
+    // Once the screen is out, what goes behind it is the next question.
+    let keyed = clip.grade.key.is_some();
+    if keyed {
+        screen_section(app, &panel, id, &clip);
+    }
     match &clip.kind {
-        ClipKind::Title(spec) => title_section(app, &panel, id, spec, clip.duration),
+        ClipKind::Title(spec) => {
+            title_section(app, &panel, id, spec, clip.duration);
+            frame_section(app, &panel, id, &clip.fx, false, clip.duration, true);
+            if track == TrackRef::Video {
+                transition_section(app, &panel, id);
+            }
+        }
         ClipKind::Media {
             has_video: true,
+            has_audio,
             src_w,
             src_h,
             ..
-        } if track == TrackRef::Video => {
+        } => {
+            speed_section(app, &panel, id, clip.speed());
+            if track == TrackRef::Video {
+                transition_section(app, &panel, id);
+            }
             look_section(app, &panel, id, &clip.grade);
+            frame_section(
+                app,
+                &panel,
+                id,
+                &clip.fx,
+                track != TrackRef::Video,
+                clip.duration,
+                false,
+            );
+            if !keyed {
+                screen_section(app, &panel, id, &clip);
+            }
+            effects_section(app, &panel, id, &clip.fx);
             anamorphic_section(app, &panel, id, &clip.desqueeze, *src_w, *src_h);
-            sound_section(app, &panel, id, clip.volume, clip.muted, false);
+            if *has_audio {
+                sound_section(app, &panel, &clip, false);
+            }
         }
         ClipKind::Image { src_w, src_h, .. } => {
-            let b = slider(
+            panel.append(&slider(
                 "How long it shows (seconds)",
                 0.5,
                 60.0,
@@ -142,34 +763,52 @@ pub fn rebuild(app: &Rc<App>) {
                 {
                     let a = app.clone();
                     move |v| {
-                        let a2 = a.clone();
                         a.edit_live(&format!("dur{id}"), true, move |p| {
                             let _ = crate::edit::set_duration(p, id, v);
                         });
-                        let _ = a2;
                     }
                 },
-            );
-            panel.append(&b);
-            panel.append(&note(
-                "Tip: you can also drag the green handle on the picture's right edge.",
             ));
+            panel.append(&note(
+                "Tip: you can also drag either end of the picture on the timeline.",
+            ));
+            if track == TrackRef::Video {
+                transition_section(app, &panel, id);
+            }
             look_section(app, &panel, id, &clip.grade);
+            frame_section(
+                app,
+                &panel,
+                id,
+                &clip.fx,
+                track != TrackRef::Video,
+                clip.duration,
+                false,
+            );
+            if !keyed {
+                screen_section(app, &panel, id, &clip);
+            }
+            effects_section(app, &panel, id, &clip.fx);
             anamorphic_section(app, &panel, id, &clip.desqueeze, *src_w, *src_h);
         }
-        ClipKind::Media { .. } => sound_section(
-            app,
-            &panel,
-            id,
-            clip.volume,
-            clip.muted,
-            track != TrackRef::Video,
-        ),
+        ClipKind::Media { .. } => {
+            speed_section(app, &panel, id, clip.speed());
+            sound_section(app, &panel, &clip, true);
+        }
     }
 }
 
 fn look_section(app: &Rc<App>, panel: &gtk::Box, id: u64, g: &GradeParams) {
-    panel.append(&heading("Look"));
+    let panel = &group(app, panel, "look", "Look");
+    let labels: Vec<&str> = Style::ALL.iter().map(|s| s.label()).collect();
+    let cur = Style::ALL.iter().position(|s| *s == g.style).unwrap_or(0);
+    let a = app.clone();
+    panel.append(&labelled(
+        "Style",
+        &dropdown(&labels, cur, move |i| {
+            edit_clip(&a, id, |c| c.grade.style = Style::ALL[i])
+        }),
+    ));
     // LUT row.
     let lut_name = g
         .lut
@@ -186,7 +825,7 @@ fn look_section(app: &Rc<App>, panel: &gtk::Box, id: u64, g: &GradeParams) {
     ));
     let a = app.clone();
     lut_btn.connect_clicked(move |_| super::dialogs::pick_lut(&a, id));
-    let clear_b = gtk::Button::from_icon_name("edit-clear-symbolic");
+    let clear_b = gtk::Button::from_icon_name("pf-clear-symbolic");
     clear_b.set_tooltip_text(Some("Remove the LUT"));
     clear_b.set_sensitive(g.lut.is_some());
     let a = app.clone();
@@ -265,13 +904,43 @@ fn look_section(app: &Rc<App>, panel: &gtk::Box, id: u64, g: &GradeParams) {
         g.highlights as f64,
         |g, v| g.highlights = v,
     ));
+    panel.append(&grade_slider(
+        "Contrast",
+        -100.0,
+        100.0,
+        1.0,
+        g.contrast as f64,
+        |g, v| g.contrast = v,
+    ));
+    panel.append(&grade_slider(
+        "Colour strength",
+        -100.0,
+        100.0,
+        1.0,
+        g.saturation as f64,
+        |g, v| g.saturation = v,
+    ));
+    if g.style != Style::None {
+        panel.append(&grade_slider(
+            "Style strength",
+            0.0,
+            1.0,
+            0.05,
+            g.style_amount as f64,
+            |g, v| g.style_amount = v,
+        ));
+    }
     let btns = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let reset = gtk::Button::with_label("Reset look");
     let a = app.clone();
     reset.connect_clicked(move |_| {
         a.edit(|p| {
             if let Some((_, c)) = p.find_mut(id) {
-                c.grade = GradeParams::default();
+                // The green screen isn't part of the look.
+                c.grade = GradeParams {
+                    key: c.grade.key,
+                    ..Default::default()
+                };
             }
         });
     });
@@ -286,7 +955,10 @@ fn look_section(app: &Rc<App>, panel: &gtk::Box, id: u64, g: &GradeParams) {
             if let Some(g) = g {
                 for c in p.video.clips.iter_mut() {
                     if !c.is_title() {
-                        c.grade = g.clone();
+                        c.grade = GradeParams {
+                            key: c.grade.key,
+                            ..g.clone()
+                        };
                     }
                 }
             }
@@ -305,7 +977,7 @@ fn anamorphic_section(
     src_w: u32,
     src_h: u32,
 ) {
-    panel.append(&heading("Anamorphic"));
+    let panel = &group(app, panel, "anamorphic", "Anamorphic");
     let set = {
         let a = app.clone();
         move |f: Box<dyn Fn(&mut desqueeze::Desqueeze)>| {
@@ -549,17 +1221,12 @@ fn anamorphic_section(
     panel.append(&save_b);
 }
 
-fn sound_section(
-    app: &Rc<App>,
-    panel: &gtk::Box,
-    id: u64,
-    volume: f64,
-    muted: bool,
-    can_sync: bool,
-) {
-    panel.append(&heading("Sound"));
+fn sound_section(app: &Rc<App>, panel: &gtk::Box, clip: &crate::project::Clip, can_sync: bool) {
+    let (id, volume, muted) = (clip.id, clip.volume * 100.0, clip.muted);
+    let panel = &group(app, panel, "sound", "Sound");
     let a = app.clone();
-    panel.append(&slider("Volume", 0.0, 2.0, 0.05, volume, move |v| {
+    panel.append(&slider("Volume (%)", 0.0, 200.0, 5.0, volume, move |v| {
+        let v = v / 100.0;
         a.edit_live(&format!("vol{id}"), true, move |p| {
             if let Some((_, c)) = p.find_mut(id) {
                 c.volume = v;
@@ -579,6 +1246,42 @@ fn sound_section(
         });
     });
     panel.append(&labelled("Mute this clip", &mute));
+    let fx = &clip.fx;
+    let most = (clip.duration / 2.0).clamp(0.2, 10.0);
+    panel.append(&fx_slider(
+        app,
+        id,
+        "Sound fades in (seconds)",
+        0.0,
+        most,
+        0.1,
+        fx.sound_fade_in,
+        |f, v| f.sound_fade_in = v,
+    ));
+    panel.append(&fx_slider(
+        app,
+        id,
+        "Sound fades out (seconds)",
+        0.0,
+        most,
+        0.1,
+        fx.sound_fade_out,
+        |f, v| f.sound_fade_out = v,
+    ));
+    let a = app.clone();
+    let rv = switch(fx.remove_voice, move |v| {
+        edit_clip(&a, id, |c| c.fx.remove_voice = v)
+    });
+    let row = labelled("Quieten the voice, keep the rest", &rv);
+    row.set_tooltip_text(Some(
+        "Takes out what is the same in both speakers, which is usually the talking. \
+         Works on stereo music and films; a mono recording would go silent.",
+    ));
+    panel.append(&row);
+    let mic = gtk::Button::with_label("Clean up noise with Phosphor Mic…");
+    let a = app.clone();
+    mic.connect_clicked(move |_| super::dialogs::phosphor_mic(&a));
+    panel.append(&mic);
     if can_sync {
         let b = gtk::Button::with_label("Sync to camera sound");
         b.add_css_class("suggested-action");
@@ -731,6 +1434,30 @@ fn title_section(app: &Rc<App>, panel: &gtk::Box, id: u64, spec: &TitleSpec, dur
             },
         ),
     ));
+    let u = update.clone();
+    panel.append(&labelled(
+        "Dark box behind the words",
+        &switch(spec.boxed, move |v| {
+            u("boxed", true, Box::new(move |s| s.boxed = v))
+        }),
+    ));
+    if spec.kind == TitleKind::Credits {
+        let a = app.clone();
+        let s2 = spec.clone();
+        panel.append(&slider(
+            "Scroll speed",
+            1.0,
+            60.0,
+            0.5,
+            spec.credits_speed(duration) * 100.0,
+            move |v| {
+                let len = s2.credits_length(v / 100.0);
+                a.edit_live(&format!("credits{id}"), true, move |p| {
+                    let _ = crate::edit::set_duration(p, id, len);
+                });
+            },
+        ));
+    }
     if spec.kind == TitleKind::Card {
         let u = update.clone();
         panel.append(&labelled(

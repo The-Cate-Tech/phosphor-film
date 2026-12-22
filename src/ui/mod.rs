@@ -14,6 +14,7 @@ pub mod capture_window;
 pub mod dialogs;
 pub mod inspector;
 pub mod timeline_view;
+pub mod tools;
 pub use inspector::labelled as inspector_labelled;
 
 use crate::commands::{Command, Reply};
@@ -72,8 +73,10 @@ pub struct State {
     pub scroll: f64,
     /// Restrict edits to the lane they were made in.
     pub one_track: bool,
-    /// While dragging an image's edge: (clip id, new length).
-    pub stretch_preview: Option<(u64, f64)>,
+    /// While dragging a clip's end: (clip id, which end, new length).
+    pub trim_preview: Option<(u64, timeline_view::Edge, f64)>,
+    /// While dragging a whole clip.
+    pub ghost: Option<timeline_view::Ghost>,
     /// Green flash over just-inserted material.
     pub flash: Option<(f64, f64, Instant)>,
     pub recorder: Option<Recorder>,
@@ -114,6 +117,16 @@ pub struct App {
     pub requests: RefCell<Option<std::sync::mpsc::Receiver<crate::commands::Request>>>,
     pub rebuild_pending: Cell<Option<glib::SourceId>>,
     pub export_job: RefCell<Option<Engine>>,
+    pub export_cancel: Cell<bool>,
+    last_say: RefCell<Option<adw::Toast>>,
+    /// Which settings groups are folded open in the right-hand panel.
+    pub open_groups: RefCell<std::collections::HashSet<String>>,
+    pub tools: tools::Tools,
+    pub session: Option<crate::autosave::Session>,
+    /// The window may close without asking again.
+    closing: Cell<bool>,
+    /// Stop the recording by itself at this time (dubbing).
+    pub record_until: Cell<Option<f64>>,
 }
 
 pub fn run_with(open: Option<PathBuf>) -> glib::ExitCode {
@@ -156,7 +169,8 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
             pps: 40.0,
             scroll: 0.0,
             one_track: false,
-            stretch_preview: None,
+            trim_preview: None,
+            ghost: None,
             flash: None,
             recorder: None,
             live_levels: Vec::new(),
@@ -174,8 +188,16 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         requests: RefCell::new(None),
         rebuild_pending: Cell::new(None),
         export_job: RefCell::new(None),
+        export_cancel: Cell::new(false),
+        last_say: RefCell::new(None),
+        open_groups: RefCell::new(["look", "speed"].map(String::from).into()),
+        tools: Default::default(),
+        session: crate::autosave::Session::start(&crate::autosave::dir()).ok(),
+        closing: Cell::new(false),
+        record_until: Cell::new(None),
     });
 
+    crate::icons::install();
     let themer = Themer::install();
     themer.apply(Look::from_id(&app.state.borrow().settings.look));
     let _ = app.themer.set(themer);
@@ -197,28 +219,30 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         b.set_tooltip_text(Some(tip));
         b
     };
-    let open_b = btn("document-open-symbolic", "Open project (Ctrl+O)");
-    let save_b = btn("document-save-symbolic", "Save project (Ctrl+S)");
+    let open_b = btn("pf-open-symbolic", "Open project (Ctrl+O)");
+    let save_b = btn("pf-save-symbolic", "Save project (Ctrl+S)");
     let import_b = gtk::Button::with_label("Add media");
     import_b.add_css_class("suggested-action");
     import_b.set_tooltip_text(Some(
         "Add videos, sound or pictures to the timeline (Ctrl+I)",
     ));
-    let export_b = gtk::Button::with_label("Export");
+    let export_b = gtk::Button::with_label("Silver Screen Export");
     export_b.add_css_class("suggested-action");
-    export_b.set_tooltip_text(Some("Make a file for Blu-ray or Jellyfin (Ctrl+E)"));
-    let codecs_b = btn("applications-multimedia-symbolic", "Codecs and GPU");
+    export_b.set_tooltip_text(Some(
+        "Turn your film into a file for YouTube, X, Jellyfin, Blu-ray and more (Ctrl+E)",
+    ));
+    let codecs_b = btn("pf-codecs-symbolic", "Codecs and GPU");
     let menu = gio::Menu::new();
     menu.append(Some("New project"), Some("app.new"));
     menu.append(Some("Save as…"), Some("app.save-as"));
-    menu.append(Some("Add title card"), Some("app.add-title"));
-    menu.append(Some("Add credits"), Some("app.add-credits"));
+    menu.append(Some("Close every empty space"), Some("app.close-gaps"));
     menu.append(Some("Sync all audio to camera sound"), Some("app.sync-all"));
+    menu.append(Some("Full screen (F10)"), Some("app.fullscreen"));
     menu.append(Some("Preferences"), Some("app.preferences"));
     menu.append(Some("Keyboard shortcuts"), Some("app.shortcuts"));
     menu.append(Some("About Phosphor Film"), Some("app.about"));
     let menu_b = gtk::MenuButton::builder()
-        .icon_name("open-menu-symbolic")
+        .icon_name("pf-menu-symbolic")
         .menu_model(&menu)
         .tooltip_text("Menu")
         .build();
@@ -292,30 +316,36 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     top.set_end_child(Some(&insp_scroll));
     top.set_resize_end_child(false);
     top.set_shrink_end_child(false);
+    top.set_hexpand(true);
+    let (rail, tool_panel) = tools::build(&app);
+    let desk = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    desk.append(&rail);
+    desk.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    desk.append(&tool_panel);
+    desk.append(&top);
 
     // ---- transport
-    let play = btn("media-playback-start-symbolic", "Play / pause (Space)");
+    let play = btn("pf-play-symbolic", "Play / pause (Space)");
     let timecode = gtk::Label::new(Some("00:00:00:00"));
     timecode.add_css_class("phosphor-readout");
     timecode.set_width_chars(12);
-    let cut_b = btn("edit-cut-symbolic", "Cut the selected range (Ctrl+X)");
-    let copy_b = btn("edit-copy-symbolic", "Copy the selected range (Ctrl+C)");
-    let paste_b = btn("edit-paste-symbolic", "Paste at the playhead (Ctrl+V)");
+    let cut_b = btn("pf-cut-symbolic", "Cut the selected range (Ctrl+X)");
+    let copy_b = btn("pf-copy-symbolic", "Copy the selected range (Ctrl+C)");
+    let paste_b = btn("pf-paste-symbolic", "Paste at the playhead (Ctrl+V)");
     let delete_b = btn(
-        "edit-delete-symbolic",
+        "pf-delete-symbolic",
         "Delete the selected range and close the gap (Delete)",
     );
-    let split_b = btn("edit-select-all-symbolic", "Split at the playhead (S)");
-    split_b.set_icon_name("object-flip-horizontal-symbolic");
-    let undo_b = btn("edit-undo-symbolic", "Undo (Ctrl+Z)");
-    let redo_b = btn("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)");
+    let split_b = btn("pf-split-symbolic", "Split at the playhead (S)");
+    let undo_b = btn("pf-undo-symbolic", "Undo (Ctrl+Z)");
+    let redo_b = btn("pf-redo-symbolic", "Redo (Ctrl+Shift+Z)");
     let one_track = gtk::ToggleButton::with_label("Only this track");
     one_track.set_tooltip_text(Some(
         "Off: cuts and deletes act on every track, so sound stays in sync (recommended).\n\
          On: only the track you selected; a gap is left instead.",
     ));
     let record = gtk::ToggleButton::builder()
-        .icon_name("media-record-symbolic")
+        .icon_name("pf-record-symbolic")
         .tooltip_text("Record narration over the film as it plays (use headphones)")
         .build();
     record.add_css_class("destructive-action");
@@ -323,8 +353,8 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     meter.set_width_request(120);
     meter.set_valign(gtk::Align::Center);
     meter.add_css_class("phosphor-meter");
-    let zoom_out = btn("zoom-out-symbolic", "Zoom out (Ctrl+scroll)");
-    let zoom_in = btn("zoom-in-symbolic", "Zoom in (Ctrl+scroll)");
+    let zoom_out = btn("pf-zoom-out-symbolic", "Zoom out (Ctrl+scroll)");
+    let zoom_in = btn("pf-zoom-in-symbolic", "Zoom in (Ctrl+scroll)");
     let transport = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     transport.set_margin_start(8);
     transport.set_margin_end(8);
@@ -360,18 +390,22 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     let timeline = gtk::DrawingArea::new();
     timeline.set_vexpand(true);
     timeline.set_hexpand(true);
-    timeline.set_content_height(timeline_view::total_height() as i32);
     timeline.set_focusable(true);
     let hscroll = gtk::Adjustment::new(0.0, 0.0, 60.0, 1.0, 10.0, 30.0);
     let scrollbar = gtk::Scrollbar::new(gtk::Orientation::Horizontal, Some(&hscroll));
     let bottom = gtk::Box::new(gtk::Orientation::Vertical, 0);
     bottom.append(&transport);
     bottom.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    bottom.append(&timeline);
+    let tl_scroll = gtk::ScrolledWindow::builder()
+        .child(&timeline)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .build();
+    bottom.append(&tl_scroll);
     bottom.append(&scrollbar);
 
     let main = gtk::Paned::new(gtk::Orientation::Vertical);
-    main.set_start_child(Some(&top));
+    main.set_start_child(Some(&desk));
     main.set_end_child(Some(&bottom));
     main.set_position(520);
     let toasts = adw::ToastOverlay::new();
@@ -414,6 +448,29 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         let a = app.clone();
         capture_b.connect_clicked(move |_| capture_window::open(&a));
     }
+    // Single keys, but never while someone is typing words.
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let a = app.clone();
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        use gdk::{Key, ModifierType as M};
+        if mods.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK) || a.keys_are_busy() {
+            return glib::Propagation::Proceed;
+        }
+        let act = match key {
+            Key::space => "play",
+            Key::Delete | Key::BackSpace => "delete",
+            Key::s | Key::S => "split",
+            Key::Home => "home",
+            Key::End => "end",
+            Key::Left => "left",
+            Key::Right => "right",
+            _ => return glib::Propagation::Proceed,
+        };
+        ActionGroupExt::activate_action(&a.gapp(), act, None);
+        glib::Propagation::Stop
+    });
+    window.add_controller(keys);
     timeline_view::attach(&app);
     install_actions(&app, gapp);
 
@@ -421,7 +478,7 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     let a = app.clone();
     play.connect_clicked(move |_| a.toggle_play());
     let a = app.clone();
-    open_b.connect_clicked(move |_| dialogs::open_project(&a));
+    open_b.connect_clicked(move |_| a.ask_open());
     let a = app.clone();
     save_b.connect_clicked(move |_| a.save(false));
     let a = app.clone();
@@ -490,8 +547,23 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         #[strong]
         app,
         move |_| {
+            if !app.closing.get() {
+                let a = app.clone();
+                dialogs::guard_unsaved(&app, move || {
+                    a.closing.set(true);
+                    a.w().window.close();
+                });
+                return glib::Propagation::Stop;
+            }
+            if let Some(e) = app.export_job.borrow_mut().take() {
+                e.discard();
+            }
+            tools::shutdown(&app);
             app.engine.borrow().stop();
             app.state.borrow().settings.save();
+            if let Some(s) = &app.session {
+                s.end();
+            }
             glib::Propagation::Proceed
         }
     ));
@@ -500,6 +572,15 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     app.refresh_all();
     window.present();
 
+    let a = app.clone();
+    glib::timeout_add_seconds_local(15, move || {
+        a.autosave();
+        glib::ControlFlow::Continue
+    });
+    let recovered = crate::autosave::find(&crate::autosave::dir());
+    if let (Some(r), true) = (recovered, open.is_none()) {
+        dialogs::offer_recovery(&app, r);
+    }
     if let Some(p) = open {
         if p.extension().and_then(|e| e.to_str()) == Some("pfilm") {
             app.open(&p);
@@ -609,21 +690,40 @@ fn install_actions(app: &Rc<App>, gapp: &adw::Application) {
             add($name, $accels, Box::new(move || ($body)(&a)));
         }};
     }
-    act!("play", &["space"], |a: &Rc<App>| a.toggle_play());
+    act!("fullscreen", &["F10", "F11"], |a: &Rc<App>| {
+        let w = &a.w().window;
+        if w.is_fullscreen() {
+            w.unfullscreen();
+        } else {
+            w.fullscreen();
+            a.toast("Press F10 to go back to a window");
+        }
+    });
+    act!("close-gaps", &[], |a: &Rc<App>| {
+        let n = a.edit(edit::close_gaps);
+        a.toast(&match n {
+            0 => "There are no empty spaces between your scenes".to_string(),
+            1 => "Closed 1 empty space".to_string(),
+            n => format!("Closed {n} empty spaces"),
+        });
+    });
+    act!("play", &[], |a: &Rc<App>| a.toggle_play());
     act!("cut", &["<Ctrl>x"], |a: &Rc<App>| a.range_op(RangeOp::Cut));
     act!("copy", &["<Ctrl>c"], |a: &Rc<App>| a
         .range_op(RangeOp::Copy));
     act!("paste", &["<Ctrl>v"], |a: &Rc<App>| a.paste_at_playhead());
-    act!("delete", &["Delete", "BackSpace"], |a: &Rc<App>| a
-        .delete_key());
-    act!("split", &["s"], |a: &Rc<App>| a.split_at_playhead());
+    act!("delete", &[], |a: &Rc<App>| a.delete_key());
+    act!("split", &[], |a: &Rc<App>| a.split_at_playhead());
     act!("undo", &["<Ctrl>z"], |a: &Rc<App>| a.undo());
     act!("redo", &["<Ctrl><Shift>z", "<Ctrl>y"], |a: &Rc<App>| a
         .redo());
     act!("save", &["<Ctrl>s"], |a: &Rc<App>| a.save(false));
     act!("save-as", &["<Ctrl><Shift>s"], |a: &Rc<App>| a.save(true));
-    act!("open", &["<Ctrl>o"], |a: &Rc<App>| dialogs::open_project(a));
-    act!("new", &["<Ctrl>n"], |a: &Rc<App>| a.new_project());
+    act!("open", &["<Ctrl>o"], |a: &Rc<App>| a.ask_open());
+    act!("new", &["<Ctrl>n"], |a: &Rc<App>| {
+        let b = a.clone();
+        dialogs::guard_unsaved(a, move || b.new_project());
+    });
     act!("import", &["<Ctrl>i"], |a: &Rc<App>| {
         let at = a.state.borrow().project.video.end();
         dialogs::pick_media(a, TrackRef::Video, at)
@@ -649,13 +749,13 @@ fn install_actions(app: &Rc<App>, gapp: &adw::Application) {
         dialogs::shortcuts(a)
     });
     act!("about", &[], |a: &Rc<App>| dialogs::about(a));
-    act!("home", &["Home"], |a: &Rc<App>| a.seek(0.0, true));
-    act!("end", &["End"], |a: &Rc<App>| {
+    act!("home", &[], |a: &Rc<App>| a.seek(0.0, true));
+    act!("end", &[], |a: &Rc<App>| {
         let d = a.state.borrow().project.duration();
         a.seek(d, true)
     });
-    act!("left", &["Left"], |a: &Rc<App>| a.step(-1));
-    act!("right", &["Right"], |a: &Rc<App>| a.step(1));
+    act!("left", &[], |a: &Rc<App>| a.step(-1));
+    act!("right", &[], |a: &Rc<App>| a.step(1));
 }
 
 #[derive(Clone, Copy)]
@@ -668,6 +768,17 @@ pub enum RangeOp {
 impl App {
     pub fn w(&self) -> &Widgets {
         self.w.get().expect("widgets built")
+    }
+
+    /// A passing remark: the next one takes its place instead of queueing.
+    pub fn say(&self, msg: &str) {
+        let Some(w) = self.w.get() else { return };
+        let t = adw::Toast::new(msg);
+        t.set_timeout(2);
+        if let Some(old) = self.last_say.replace(Some(t.clone())) {
+            old.dismiss();
+        }
+        w.toasts.add_toast(t);
     }
 
     pub fn toast(&self, msg: &str) {
@@ -687,14 +798,19 @@ impl App {
         let r = {
             let mut s = self.state.borrow_mut();
             let snapshot = s.project.clone();
-            s.undo.push(snapshot);
-            if s.undo.len() > UNDO_LIMIT {
-                s.undo.remove(0);
-            }
-            s.redo.clear();
-            s.dirty = true;
             s.last_live_edit = None;
-            f(&mut s.project)
+            let r = f(&mut s.project);
+            edit::normalize(&mut s.project);
+            // An edit that was refused or changed nothing isn't a step to undo.
+            if s.project != snapshot {
+                s.undo.push(snapshot);
+                if s.undo.len() > UNDO_LIMIT {
+                    s.undo.remove(0);
+                }
+                s.redo.clear();
+                s.dirty = true;
+            }
+            r
         };
         self.follow_canvas();
         self.after_edit();
@@ -723,11 +839,15 @@ impl App {
             if fresh {
                 let snap = s.project.clone();
                 s.undo.push(snap);
+                if s.undo.len() > UNDO_LIMIT {
+                    s.undo.remove(0);
+                }
                 s.redo.clear();
             }
             s.last_live_edit = Some((key.to_string(), Instant::now()));
             s.dirty = true;
             f(&mut s.project);
+            edit::normalize(&mut s.project);
         }
         if crate::anamorphic::follow_canvas(&mut self.state.borrow_mut().project).is_some() {
             self.schedule_rebuild();
@@ -737,6 +857,57 @@ impl App {
         }
         self.w().timeline.queue_draw();
         self.update_title();
+    }
+
+    pub fn gapp(&self) -> gtk::Application {
+        self.w()
+            .window
+            .application()
+            .expect("the window has an app")
+    }
+
+    /// Someone is typing words, or a dialog is open: single keys aren't ours.
+    fn keys_are_busy(&self) -> bool {
+        let w = &self.w().window;
+        if w.visible_dialog().is_some() {
+            return true;
+        }
+        match GtkWindowExt::focus(w) {
+            Some(f) => f.is::<gtk::Text>() || f.is::<gtk::TextView>(),
+            None => false,
+        }
+    }
+
+    pub fn ask_open(self: &Rc<Self>) {
+        let a = self.clone();
+        dialogs::guard_unsaved(self, move || dialogs::open_project(&a));
+    }
+
+    /// Every few seconds: save a named film, and keep a copy of any other.
+    fn autosave(self: &Rc<Self>) {
+        let (p, path, on) = {
+            let s = self.state.borrow();
+            if !s.dirty {
+                if let Some(x) = &self.session {
+                    x.clear();
+                }
+                return;
+            }
+            (s.project.clone(), s.path.clone(), s.settings.autosave)
+        };
+        if let (Some(path), true) = (&path, on) {
+            if p.save(path).is_ok() {
+                self.state.borrow_mut().dirty = false;
+                self.update_title();
+                if let Some(x) = &self.session {
+                    x.clear();
+                }
+                return;
+            }
+        }
+        if let Some(x) = &self.session {
+            let _ = x.write(&p, path.as_deref());
+        }
     }
 
     fn after_edit(self: &Rc<Self>) {
@@ -779,6 +950,7 @@ impl App {
                 Some(next) => {
                     let cur = std::mem::replace(&mut s.project, next);
                     s.undo.push(cur);
+                    s.dirty = true;
                     true
                 }
                 None => false,
@@ -856,19 +1028,7 @@ impl App {
     }
 
     pub fn new_project(self: &Rc<Self>) {
-        {
-            let mut s = self.state.borrow_mut();
-            s.project = Project::default();
-            s.undo.clear();
-            s.redo.clear();
-            s.path = None;
-            s.dirty = false;
-            s.selection = None;
-            s.selected_clip = None;
-            s.playhead = 0.0;
-        }
-        self.rebuild_now();
-        self.refresh_all();
+        self.load_project(Project::default(), None, false);
     }
 
     // ------------------------------------------------------------ media
@@ -911,6 +1071,8 @@ impl App {
                     } else {
                         TrackRef::Audio(0)
                     }
+                } else if matches!(lane, TrackRef::Overlay(_)) {
+                    lane
                 } else {
                     TrackRef::Video
                 };
@@ -918,6 +1080,11 @@ impl App {
                     app.toast(n);
                 }
                 let mut clip = clip;
+                if matches!(track, TrackRef::Overlay(_)) {
+                    // Picture-in-picture: a corner, not the whole screen.
+                    clip.fx.zoom = 0.35;
+                    clip.fx.pos = [0.3, 0.3];
+                }
                 let len = clip.duration;
                 let is_video = info.video.is_some() && !info.is_image;
                 // Anamorphic: the file's own tag, then the project lens, then ask.
@@ -974,7 +1141,7 @@ impl App {
                             }
                         )
                     });
-                    if is_video && first && p.canvas_auto {
+                    if is_video && track == TrackRef::Video && first && p.canvas_auto {
                         if let Some(v) = &info.video {
                             let fps = if v.fps > 0.0 { v.fps } else { 24.0 };
                             let (num, den) = fps_fraction(fps);
@@ -999,20 +1166,15 @@ impl App {
         });
     }
 
+    /// Add words. See-through ones go over the picture, others in line.
     pub fn add_title(self: &Rc<Self>, spec: crate::titles::TitleSpec, at: f64, secs: f64) -> u64 {
-        let clip = Clip {
-            id: 0,
-            kind: ClipKind::Title(spec),
-            start: at,
-            inpoint: 0.0,
-            duration: secs,
-            grade: Default::default(),
-            desqueeze: Default::default(),
-            volume: 1.0,
-            muted: false,
-            fx: Default::default(),
+        let track = if spec.background >> 24 == 0 {
+            TrackRef::Overlay(0)
+        } else {
+            TrackRef::Video
         };
-        let id = self.edit(|p| edit::add_clip(p, TrackRef::Video, clip, at));
+        let clip = Clip::new(ClipKind::Title(spec), at, secs);
+        let id = self.edit(|p| edit::add_clip(p, track, clip, at));
         self.state.borrow_mut().selected_clip = Some(id);
         self.refresh_all();
         id
@@ -1054,13 +1216,19 @@ impl App {
 
     /// Line `other` up with the camera clip it overlaps most.
     pub fn sync_clip(self: &Rc<Self>, other: u64, confirm_low: bool) {
+        self.sync_to(None, other, confirm_low)
+    }
+
+    pub fn sync_to(self: &Rc<Self>, reference: Option<u64>, other: u64, confirm_low: bool) {
         let (refc, oth) = {
             let s = self.state.borrow();
             let Some((_, o)) = s.project.find(other) else {
                 return;
             };
             let o = o.clone();
-            let r = best_reference(&s.project, &o);
+            let r = reference
+                .and_then(|id| s.project.find(id).map(|(_, c)| c.clone()))
+                .or_else(|| best_reference(&s.project, &o));
             (r, o)
         };
         let Some(refc) = refc else {
@@ -1089,7 +1257,8 @@ impl App {
                 .await;
             match res {
                 Ok(Ok(r)) => {
-                    let new_start = refc.start + r.offset_s - refc.inpoint + oth.inpoint;
+                    let new_start =
+                        refc.start + (r.offset_s - refc.inpoint + oth.inpoint) / refc.speed();
                     let apply = {
                         let app = app.clone();
                         move || match app.edit(|p| edit::move_clip(p, oth.id, new_start)) {
@@ -1233,17 +1402,22 @@ impl App {
         let playing = self.engine.borrow().is_playing()
             || self.engine.borrow().pipeline.pending_state() == gst::State::Playing;
         self.w().play.set_icon_name(if playing {
-            "media-playback-pause-symbolic"
+            "pf-pause-symbolic"
         } else {
-            "media-playback-start-symbolic"
+            "pf-play-symbolic"
         });
     }
 
     pub fn seek(self: &Rc<Self>, t: f64, accurate: bool) {
         let t = t.clamp(0.0, self.state.borrow().project.duration().max(0.0));
-        self.state.borrow_mut().playhead = t;
+        let last = {
+            let mut s = self.state.borrow_mut();
+            s.playhead = t;
+            // The very end has no picture of its own: show the last frame.
+            s.project.duration() - s.project.canvas.frame() * 1.2
+        };
         if let Ok(e) = self.engine.try_borrow() {
-            e.seek(t, accurate);
+            e.seek(t.min(last).max(0.0), accurate);
         }
         self.update_timecode();
         self.w().timeline.queue_draw();
@@ -1297,6 +1471,17 @@ impl App {
             }
             self.state.borrow_mut().live_levels.extend(l);
             self.w().timeline.queue_draw();
+        }
+        if let Some(until) = self.record_until.get() {
+            let past = self
+                .state
+                .borrow()
+                .recorder
+                .as_ref()
+                .is_some_and(|r| r.start_at + r.elapsed() >= until);
+            if past {
+                self.w().record.set_active(false);
+            }
         }
         if let Some((_, _, t)) = self.state.borrow().flash {
             if t.elapsed().as_millis() < 900 {
@@ -1388,10 +1573,22 @@ impl App {
         self.update_timecode();
         self.update_scroll_range();
         inspector::rebuild(self);
+        tools::refresh(self);
+        timeline_view::resize(self);
         self.w().timeline.queue_draw();
     }
 
     // ------------------------------------------------------------ narration
+
+    /// Put a new voice over [a, b): the film's own sound goes quiet there and
+    /// the microphone starts, stopping by itself at the end.
+    pub fn dub(self: &Rc<Self>, a: f64, b: f64) {
+        self.edit(|p| edit::silence_range(p, a, b));
+        self.state.borrow_mut().selection = None;
+        self.seek(a, true);
+        self.record_until.set(Some(b));
+        self.w().record.set_active(true);
+    }
 
     pub fn set_recording(self: &Rc<Self>, on: bool) {
         if on {
@@ -1412,12 +1609,14 @@ impl App {
                     self.toast("Recording narration. Press the red button again to stop.");
                 }
                 Err(e) => {
+                    self.record_until.set(None);
                     self.toast(&format!("Can't record: {e}"));
                     self.w().record.set_active(false);
                 }
             }
         } else {
             let rec = self.state.borrow_mut().recorder.take();
+            self.record_until.set(None);
             self.engine.borrow().pause();
             self.state.borrow_mut().project.narration.muted = false;
             self.w().meter.set_value(0.0);
@@ -1474,23 +1673,42 @@ impl App {
     pub fn open(self: &Rc<Self>, path: &Path) {
         match Project::load(path) {
             Ok(p) => {
-                {
-                    let mut s = self.state.borrow_mut();
-                    s.project = p;
-                    s.path = Some(path.to_path_buf());
-                    s.undo.clear();
-                    s.redo.clear();
-                    s.dirty = false;
-                    s.playhead = 0.0;
-                    s.selection = None;
-                    s.selected_clip = None;
-                    s.settings.add_recent(&path.display().to_string());
+                self.state
+                    .borrow_mut()
+                    .settings
+                    .add_recent(&path.display().to_string());
+                let lost: Vec<String> = crate::export::sources(&p)
+                    .into_iter()
+                    .filter(|f| !f.exists())
+                    .filter_map(|f| f.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .collect();
+                self.load_project(p, Some(path.to_path_buf()), false);
+                if !lost.is_empty() {
+                    self.toast(&format!(
+                        "Can't find {}. Put the missing files back where they were and open the project again.",
+                        lost.join(", ")
+                    ));
                 }
-                self.rebuild_now();
-                self.refresh_all();
             }
             Err(e) => self.toast(&format!("Couldn't open {}: {e}", path.display())),
         }
+    }
+
+    pub fn load_project(self: &Rc<Self>, p: Project, path: Option<PathBuf>, dirty: bool) {
+        {
+            let mut s = self.state.borrow_mut();
+            s.project = p;
+            s.path = path;
+            s.undo.clear();
+            s.redo.clear();
+            s.dirty = dirty;
+            s.playhead = 0.0;
+            s.selection = None;
+            s.selected_clip = None;
+            s.last_live_edit = None;
+        }
+        self.rebuild_now();
+        self.refresh_all();
     }
 
     pub fn save(self: &Rc<Self>, ask: bool) {
@@ -1598,10 +1816,6 @@ impl App {
                 self.state.borrow_mut().clipboard = cb;
                 Reply::ok(json!(null))
             }
-            Command::Delete { a, b, scope } => {
-                self.edit(|p| edit::delete_range(p, a, b, scope));
-                Reply::ok(json!(null))
-            }
             Command::Paste { at } => {
                 let cb = self.state.borrow().clipboard.clone();
                 if cb.is_empty() {
@@ -1610,215 +1824,39 @@ impl App {
                 let ids = self.edit(|p| edit::paste(p, &cb, at));
                 Reply::ok(json!(ids))
             }
-            Command::Split { t } => {
-                self.edit(|p| edit::split_at(p, t, Scope::All));
-                Reply::ok(json!(null))
-            }
-            Command::SetDuration { id, seconds } => {
-                match self.edit(|p| edit::set_duration(p, id, seconds)) {
-                    Ok(l) => Reply::ok(json!(l)),
-                    Err(e) => Reply::err(e),
-                }
-            }
-            Command::Grade {
-                id,
-                temperature,
-                tint,
-                brightness,
-                shadows,
-                highlights,
-            } => {
-                let r = self.edit(|p| {
-                    let (_, c) = p.find_mut(id).ok_or("no such clip")?;
-                    let g = &mut c.grade;
-                    if let Some(v) = temperature {
-                        g.temperature = v;
-                    }
-                    if let Some(v) = tint {
-                        g.tint = v;
-                    }
-                    if let Some(v) = brightness {
-                        g.brightness = v;
-                    }
-                    if let Some(v) = shadows {
-                        g.shadows = v;
-                    }
-                    if let Some(v) = highlights {
-                        g.highlights = v;
-                    }
-                    *g = g.clone().clamped();
-                    Ok::<_, &str>(())
-                });
-                r.map(|_| Reply::ok(json!(null))).unwrap_or_else(Reply::err)
-            }
-            Command::Lut { id, path, strength } => {
-                if let Some(p) = &path {
-                    if let Err(e) = crate::lut::load(Path::new(p)) {
-                        return Reply::err(e.to_string());
-                    }
-                }
-                let r = self.edit(|p| {
-                    let (_, c) = p.find_mut(id).ok_or("no such clip")?;
-                    c.grade.lut = path.clone();
-                    if let Some(s) = strength {
-                        c.grade.lut_strength = s.clamp(0.0, 1.0);
-                    }
-                    Ok::<_, &str>(())
-                });
-                r.map(|_| Reply::ok(json!(null))).unwrap_or_else(Reply::err)
-            }
-            Command::Desqueeze {
-                id,
-                factor,
-                lens_coverage,
-                footage_area,
-                crop_to_aspect,
-            } => {
-                if factor != 1.0
-                    && !(crate::desqueeze::MIN_FACTOR..=crate::desqueeze::MAX_FACTOR)
-                        .contains(&factor)
+            Command::SyncAudio { reference, other } => {
                 {
-                    return Reply::err("factor must be 1.0 (off) or 1.01 to 3.00");
-                }
-                let r = self.edit(|p| {
-                    let (_, c) = p.find_mut(id).ok_or("no such clip")?;
-                    c.desqueeze.factor = factor;
-                    if let Some(v) = lens_coverage {
-                        c.desqueeze.lens_coverage = v;
-                    }
-                    if let Some(v) = footage_area {
-                        c.desqueeze.footage_area = v;
-                    }
-                    c.desqueeze.crop_to_aspect = crop_to_aspect;
-                    Ok::<_, &str>(())
-                });
-                r.map(|_| Reply::ok(json!(null))).unwrap_or_else(Reply::err)
-            }
-            Command::DesqueezeAll {
-                factor,
-                lens_coverage,
-                footage_area,
-            } => {
-                if factor != 1.0
-                    && !(crate::desqueeze::MIN_FACTOR..=crate::desqueeze::MAX_FACTOR)
-                        .contains(&factor)
-                {
-                    return Reply::err("factor must be 1.0 (off) or 1.01 to 3.00");
-                }
-                let n = self.edit(|p| {
-                    let mut d = crate::desqueeze::Desqueeze {
-                        factor,
-                        ..Default::default()
-                    };
-                    if let Some(v) = lens_coverage {
-                        d.lens_coverage = v;
-                    }
-                    if let Some(v) = footage_area {
-                        d.footage_area = v;
-                    }
-                    let mut n = 0;
-                    for c in p.video.clips.iter_mut() {
-                        if matches!(
-                            c.kind,
-                            ClipKind::Media {
-                                has_video: true,
-                                ..
-                            }
-                        ) {
-                            c.desqueeze = d.clone();
-                            n += 1;
+                    let s = self.state.borrow();
+                    for id in [reference, other] {
+                        if !s
+                            .project
+                            .find(id)
+                            .is_some_and(|(_, c)| media_path(c).is_some())
+                        {
+                            return Reply::err(format!("clip {id} has no sound to line up"));
                         }
                     }
-                    p.lens = if factor > 1.0 { Some(d) } else { None };
-                    n
-                });
-                Reply::ok(json!({ "clips": n }))
-            }
-            Command::SyncAudio {
-                reference: _,
-                other,
-            } => {
-                self.sync_clip(other, false);
+                }
+                self.sync_to(Some(reference), other, false);
                 Reply::ok(json!("syncing"))
-            }
-            Command::TitleAdd {
-                text,
-                kind,
-                font,
-                at,
-                seconds,
-                animation,
-            } => {
-                let mut spec = match kind {
-                    Some(crate::titles::TitleKind::Credits) => {
-                        crate::titles::TitleSpec::credits(&text)
-                    }
-                    _ => crate::titles::TitleSpec {
-                        text,
-                        ..Default::default()
-                    },
-                };
-                if let Some(f) = font {
-                    spec.font_family = f;
-                }
-                if let Some(a) = animation {
-                    spec.animation = a;
-                }
-                let at = at.unwrap_or_else(|| self.state.borrow().playhead);
-                let id = self.add_title(spec, at, seconds.unwrap_or(5.0));
-                Reply::ok(json!({"id": id}))
-            }
-            Command::TitleEdit {
-                id,
-                text,
-                font,
-                size,
-            } => {
-                let r = self.edit(|p| match p.find_mut(id) {
-                    Some((
-                        _,
-                        Clip {
-                            kind: ClipKind::Title(t),
-                            ..
-                        },
-                    )) => {
-                        if let Some(v) = text {
-                            t.text = v;
-                        }
-                        if let Some(v) = font {
-                            t.font_family = v;
-                        }
-                        if let Some(v) = size {
-                            t.size = v.clamp(0.02, 0.3);
-                        }
-                        Ok(())
-                    }
-                    _ => Err("no title with that id"),
-                });
-                r.map(|_| Reply::ok(json!(null))).unwrap_or_else(Reply::err)
-            }
-            Command::TitleAnimate { id, animation } => {
-                let r = self.edit(|p| match p.find_mut(id) {
-                    Some((
-                        _,
-                        Clip {
-                            kind: ClipKind::Title(t),
-                            ..
-                        },
-                    )) => {
-                        t.animation = animation;
-                        Ok(())
-                    }
-                    _ => Err("no title with that id"),
-                });
-                r.map(|_| Reply::ok(json!(null))).unwrap_or_else(Reply::err)
             }
             Command::Export {
                 path,
                 preset,
                 keep_pixels,
+                size,
+                fps,
+                srt,
             } => {
-                match dialogs::start_export(self, preset, PathBuf::from(path), keep_pixels, None) {
+                let usual = crate::export::Options::new(preset);
+                let o = crate::export::Options {
+                    size: size.or(usual.size),
+                    fps,
+                    keep_pixels,
+                    srt,
+                    ..usual
+                };
+                match dialogs::start_exports(self, vec![(o, PathBuf::from(path))], None) {
                     Ok(()) => Reply::ok(json!("exporting")),
                     Err(e) => Reply::err(e),
                 }
@@ -1834,6 +1872,14 @@ impl App {
             Command::Undo => {
                 self.undo();
                 Reply::ok(json!(null))
+            }
+            other => {
+                let at = self.state.borrow().playhead;
+                match self.edit(|p| crate::commands::apply(p, &other, at)) {
+                    Some(Ok(v)) => Reply::ok(v),
+                    Some(Err(e)) => Reply::err(e),
+                    None => Reply::err("Film can't do that yet"),
+                }
             }
         }
     }

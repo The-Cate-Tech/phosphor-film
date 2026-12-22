@@ -5,6 +5,8 @@
 
 pub mod anamorphic;
 pub mod audiosync;
+pub mod autosave;
+pub mod brain;
 pub mod captions;
 pub mod capture;
 pub mod codecs;
@@ -18,6 +20,8 @@ pub mod fx;
 pub mod fxelement;
 pub mod grade;
 pub mod gstplugin;
+pub mod icons;
+pub mod library;
 pub mod lut;
 pub mod media;
 pub mod narration;
