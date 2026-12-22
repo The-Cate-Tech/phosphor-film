@@ -637,6 +637,21 @@ pub fn silence_range(p: &mut Project, a: f64, b: f64) -> usize {
     n
 }
 
+/// The film cut down to one stretch, starting at zero ("export just this").
+pub fn only_range(p: &Project, a: f64, b: f64) -> Project {
+    let mut p = p.clone();
+    let end = p.duration();
+    let (a, b) = (a.min(b).max(0.0), a.max(b));
+    if b < end {
+        delete_range(&mut p, b, end + 1.0, Scope::All);
+    }
+    if a > 0.0 {
+        delete_range(&mut p, 0.0, a, Scope::All);
+    }
+    normalize(&mut p);
+    p
+}
+
 /// Move one clip to a new start (used by audio sync). No ripple.
 pub fn move_clip(p: &mut Project, id: u64, new_start: f64) -> Result<(), String> {
     let (t, c) = p.find_mut(id).ok_or(format!("no clip with id {id}"))?;
@@ -654,13 +669,14 @@ pub fn move_clip(p: &mut Project, id: u64, new_start: f64) -> Result<(), String>
     Ok(())
 }
 
-/// Remove a whole clip. Rippled on every track if `ripple`.
+/// Remove a whole clip. `ripple` closes the gap, on every track, but only
+/// for scenes: taking out a song or a label never cuts the film.
 pub fn remove_clip(p: &mut Project, id: u64, ripple: bool) -> Result<Clip, String> {
     let (t, c) = p
         .find(id)
         .map(|(t, c)| (t, c.clone()))
         .ok_or(format!("no clip with id {id}"))?;
-    if ripple {
+    if ripple && t == TrackRef::Video {
         delete_range(p, c.start, c.end(), Scope::All);
     } else {
         p.track_mut(t).clips.retain(|x| x.id != id);
@@ -693,6 +709,26 @@ mod tests {
             muted: false,
             fx: Default::default(),
         }
+    }
+
+    #[test]
+    fn deleting_a_song_leaves_the_film_alone() {
+        let mut p = Project::default();
+        add_clip(&mut p, TrackRef::Video, media(0.0, 10.0), 0.0);
+        let song = add_clip(&mut p, TrackRef::Audio(0), media(0.0, 3.0), 2.0);
+        remove_clip(&mut p, song, true).unwrap();
+        assert_eq!(p.video.clips.len(), 1);
+        assert!((p.video.end() - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_range_keeps_the_middle() {
+        let mut p = Project::default();
+        add_clip(&mut p, TrackRef::Video, media(0.0, 10.0), 0.0);
+        let q = only_range(&p, 3.0, 5.0);
+        assert!((q.duration() - 2.0).abs() < 1e-6);
+        assert!((q.video.clips[0].inpoint - 3.0).abs() < 1e-6);
+        assert_eq!(q.video.clips[0].start, 0.0);
     }
 
     fn image(dur: f64) -> Clip {

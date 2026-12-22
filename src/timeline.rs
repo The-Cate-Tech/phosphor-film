@@ -43,6 +43,12 @@ struct Frame {
 }
 
 impl Frame {
+    /// What text sizes are a share of: the height, or the width of a
+    /// vertical film, so words keep their size against the screen.
+    fn text_unit(&self) -> u32 {
+        self.out_h.min((self.out_w as f64 * self.sy / self.sx) as u32)
+    }
+
     /// `par` > 1 means output pixels are shown `par` times wider than tall
     /// (anamorphic "keep recorded pixels" export).
     fn new(canvas_w: u32, canvas_h: u32, out_w: u32, out_h: u32, par: f64) -> Frame {
@@ -70,6 +76,10 @@ pub struct Engine {
     pub skipped: Vec<String>,
     /// False for sound-only exports: pictures aren't even decoded.
     pub want_video: bool,
+    /// False for GIFs.
+    pub want_audio: bool,
+    /// Exports write to the first path and are renamed to the second.
+    target: Option<(std::path::PathBuf, std::path::PathBuf)>,
     pub gpu_grade: bool,
     /// Output size of the video track (preview may be smaller than the canvas).
     out: (u32, u32),
@@ -81,15 +91,23 @@ impl Engine {
     /// `out` = size frames are produced at. For preview this is the canvas
     /// scaled down to the preview quality; for export the plan's size.
     pub fn new(gpu_grade: bool) -> Result<Engine, String> {
+        Engine::with_tracks(gpu_grade, true, true)
+    }
+
+    fn with_tracks(gpu_grade: bool, picture: bool, sound: bool) -> Result<Engine, String> {
         let timeline = ges::Timeline::new();
         let video_track = ges::VideoTrack::new();
         let audio_track = ges::AudioTrack::new();
-        timeline
-            .add_track(&video_track)
-            .map_err(|e| e.to_string())?;
-        timeline
-            .add_track(&audio_track)
-            .map_err(|e| e.to_string())?;
+        if picture {
+            timeline
+                .add_track(&video_track)
+                .map_err(|e| e.to_string())?;
+        }
+        if sound {
+            timeline
+                .add_track(&audio_track)
+                .map_err(|e| e.to_string())?;
+        }
         audio_track.set_restriction_caps(
             &gst::Caps::builder("audio/x-raw")
                 .field("rate", 48000i32)
@@ -106,7 +124,9 @@ impl Engine {
             video_track,
             audio_track,
             skipped: Vec::new(),
-            want_video: true,
+            want_video: picture,
+            want_audio: sound,
+            target: None,
             gpu_grade,
             out: (1920, 1080),
             par: 1.0,
@@ -160,7 +180,13 @@ impl Engine {
                 }
             }
             let top = depth.iter().copied().max().unwrap_or(0);
-            let layers: Vec<ges::Layer> = (0..=top)
+            // A clip's background sits on a layer of its own, right below it.
+            let step = if clips.iter().any(|c| c.fx.background.is_some()) {
+                2
+            } else {
+                1
+            };
+            let layers: Vec<ges::Layer> = (0..(top + 1) * step)
                 .map(|_| {
                     let l = self.timeline.append_layer();
                     l.set_auto_transition(false);
@@ -181,9 +207,16 @@ impl Engine {
                 };
                 let coming = join(i.checked_sub(1).map(|k| &clips[k]), Some(c));
                 let going = join(Some(c), clips.get(i + 1));
-                if let Err(e) =
-                    self.add_clip(&layers[top - depth[i]], t, c, p, frame, vol, coming, going)
-                {
+                let at = (top - depth[i]) * step;
+                let done = self
+                    .add_clip(&layers[at], t, c, p, frame, vol, coming, going)
+                    .and_then(|_| match &c.fx.background {
+                        Some(b) if self.want_video => {
+                            self.add_background(&layers[at + 1], t, c, b, p, frame, coming, going)
+                        }
+                        _ => Ok(()),
+                    });
+                if let Err(e) = done {
                     // One unreadable file shouldn't stop the rest from playing.
                     eprintln!("phosphor-film: skipped clip {} ({}): {e}", c.id, c.name());
                     self.skipped.push(c.name());
@@ -202,7 +235,7 @@ impl Engine {
         }
         let layer = self.timeline.append_layer();
         layer.set_auto_transition(false);
-        let px = (st.size.clamp(0.02, 0.2) * frame.out_h as f64)
+        let px = (st.size.clamp(0.02, 0.2) * frame.text_unit() as f64)
             .round()
             .max(8.0);
         let chars = (frame.out_w as f64 * 0.86 / (px * 0.52)) as usize;
@@ -246,6 +279,90 @@ impl Engine {
         }
     }
 
+    /// The picture or looped video behind a clip. Its fades and transitions
+    /// are the clip's own, so the two always come and go together.
+    #[allow(clippy::too_many_arguments)]
+    fn add_background(
+        &self,
+        layer: &ges::Layer,
+        t: TrackRef,
+        c: &Clip,
+        b: &crate::fx::Background,
+        p: &Project,
+        frame: Frame,
+        coming: Option<(TransitionKind, f64)>,
+        going: Option<(TransitionKind, f64)>,
+    ) -> Result<(), String> {
+        use crate::fx::Behind;
+        let mut under = c.clone();
+        under.muted = true;
+        under.fx = crate::fx::ClipFx {
+            speed: c.fx.speed,
+            fade_in: c.fx.fade_in,
+            fade_out: c.fx.fade_out,
+            opacity: c.fx.opacity,
+            fill: Some(true),
+            ..Default::default()
+        };
+        under.fx.spatial.blur = b.blur;
+        let (pieces, len) = match &b.what {
+            Behind::Itself => {
+                under.fx.rotate = c.fx.rotate;
+                under.fx.flip_h = c.fx.flip_h;
+                under.fx.flip_v = c.fx.flip_v;
+                under.fx.crop = c.fx.crop;
+                under.grade.key = None;
+                (1, c.duration)
+            }
+            Behind::Picture { path, w, h } => {
+                under.kind = ClipKind::Image {
+                    path: path.clone(),
+                    src_w: *w,
+                    src_h: *h,
+                };
+                (1, c.duration)
+            }
+            Behind::Video { path, w, h, length } => {
+                under.kind = ClipKind::Media {
+                    path: path.clone(),
+                    has_video: true,
+                    has_audio: false,
+                    src_w: *w,
+                    src_h: *h,
+                    src_duration: *length,
+                };
+                under.fx.speed = 1.0;
+                let len = length.max(0.2);
+                ((c.duration / len).ceil().clamp(1.0, 2000.0) as usize, len)
+            }
+        };
+        if b.what != Behind::Itself {
+            under.inpoint = 0.0;
+            under.grade = Default::default();
+            under.desqueeze = Default::default();
+        }
+        for i in 0..pieces {
+            let mut u = under.clone();
+            u.start = c.start + i as f64 * len;
+            u.duration = len.min(c.end() - u.start);
+            if u.duration < p.canvas.frame() / 2.0 {
+                break;
+            }
+            let last = i + 1 == pieces;
+            if i > 0 {
+                u.fx.fade_in = 0.0;
+            }
+            if !last {
+                u.fx.fade_out = 0.0;
+            }
+            // Loops shorter than a transition would jump; leave those plain.
+            let come = coming.filter(|x| i == 0 && x.1 <= u.duration);
+            let go = going.filter(|x| last && x.1 <= u.duration);
+            self.add_clip(layer, t, &u, p, frame, 0.0, come, go)?;
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn add_clip(
         &self,
@@ -272,7 +389,7 @@ impl Engine {
                 if *has_video && picture_lane && self.want_video {
                     formats |= ges::TrackType::VIDEO;
                 }
-                if *has_audio && !c.muted && vol > 0.0 {
+                if *has_audio && !c.muted && vol > 0.0 && self.want_audio {
                     formats |= ges::TrackType::AUDIO;
                 }
                 if formats.is_empty() {
@@ -338,7 +455,7 @@ impl Engine {
                 clip.set_start(ns(c.start));
                 clip.set_duration(ns(c.duration));
                 layer.add_clip(&clip).map_err(|e| e.to_string())?;
-                // Pictures fit inside the frame (bars), they aren't cropped.
+                // Pictures fit inside the frame (bars), unless told to fill.
                 self.picture(
                     clip.upcast_ref(),
                     c,
@@ -361,7 +478,7 @@ impl Engine {
                 layer.add_clip(&clip).map_err(|e| e.to_string())?;
                 let h = frame.out_h;
                 let _ = clip.set_child_property("text", plain(&spec.text).to_value());
-                let _ = clip.set_child_property("font-desc", spec.font_desc(h).to_value());
+                let _ = clip.set_child_property("font-desc", spec.font_desc(frame.text_unit()).to_value());
                 let _ = clip.set_child_property("color", spec.color.to_value());
                 let _ = clip.set_child_property("foreground-color", spec.background.to_value());
                 set_enum_child(
@@ -383,7 +500,13 @@ impl Engine {
                     }
                 };
                 set_enum_child(clip.upcast_ref(), "valignment", valign);
-                self.animate_title(clip.upcast_ref(), spec, c.duration, h)?;
+                if spec.boxed {
+                    if let Some(o) = overlay_of(clip.upcast_ref()) {
+                        o.set_property("shaded-background", true);
+                    }
+                }
+                let tall = h as f64 / frame.text_unit().max(1) as f64;
+                self.animate_title(clip.upcast_ref(), spec, c.duration, h, tall)?;
                 self.picture(
                     clip.upcast_ref(),
                     c,
@@ -668,8 +791,9 @@ impl Engine {
         spec: &crate::titles::TitleSpec,
         dur: f64,
         h: u32,
+        tall: f64,
     ) -> Result<(), String> {
-        let k = spec.keyframes(dur);
+        let k = spec.keyframes(dur, tall);
         let base_y = if spec.kind == TitleKind::Credits {
             0.0
         } else {
@@ -727,6 +851,24 @@ impl Engine {
 
     pub fn stop(&self) {
         let _ = self.pipeline.set_state(gst::State::Null);
+    }
+
+    /// The export is complete: give the file its real name.
+    pub fn finish(&self) -> Result<(), String> {
+        self.stop();
+        match &self.target {
+            Some((part, out)) => std::fs::rename(part, out)
+                .map_err(|e| format!("the film was made but couldn't be renamed: {e}")),
+            None => Ok(()),
+        }
+    }
+
+    /// The export failed or was cancelled: leave nothing behind.
+    pub fn discard(&self) {
+        self.stop();
+        if let Some((part, _)) = &self.target {
+            let _ = std::fs::remove_file(part);
+        }
     }
 
     /// `accurate` = exact frame (slower); false while dragging the playhead.
@@ -866,7 +1008,14 @@ fn configure_encoder(el: &gst::Element, plan: &Plan) {
             }
             _ => {}
         }
-    } else if name == plan.audio_factory.as_str() {
+    } else if name == "lamemp3enc" {
+        set("target", "bitrate");
+        set("cbr", "true");
+        set("bitrate", &plan.audio_kbps.to_string());
+    } else if name == "mp4mux" {
+        // Index first, so a browser can start before it has the whole file.
+        set("faststart", "true");
+    } else if name == plan.audio_factory.as_str() && plan.audio_kbps > 0 {
         let bps = plan.audio_kbps * 1000;
         set("bitrate", &bps.to_string());
     } else if name == "mpegtsmux" && plan.extension == "m2ts" {
@@ -948,24 +1097,93 @@ fn flag_pixel_aspect(pad: &gst::Pad, par: f64) {
     });
 }
 
-pub fn encoding_profile(plan: &Plan) -> gst_pbutils::EncodingContainerProfile {
-    let video =
-        gst_pbutils::EncodingVideoProfile::builder(&gst::Caps::from_str(&plan.video_caps).unwrap())
-            .preset_name(&plan.video_factory)
-            .presence(0)
-            .build();
-    let audio =
-        gst_pbutils::EncodingAudioProfile::builder(&gst::Caps::from_str(&plan.audio_caps).unwrap())
-            .preset_name(&plan.audio_factory)
-            .presence(0)
-            .build();
-    gst_pbutils::EncodingContainerProfile::builder(
-        &gst::Caps::from_str(&plan.container_caps).unwrap(),
+pub fn encoding_profile(plan: &Plan) -> gst_pbutils::EncodingProfile {
+    let caps = |s: &str| gst::Caps::from_str(s).unwrap_or_else(|_| gst::Caps::new_any());
+    let acaps = caps(&plan.audio_caps);
+    let mut ab = gst_pbutils::EncodingAudioProfile::builder(&acaps).presence(0);
+    if !plan.audio_factory.is_empty() {
+        ab = ab.preset_name(&plan.audio_factory);
+    }
+    let audio = ab.build();
+    if plan.is_sound_only() {
+        if plan.container_caps.is_empty() {
+            return audio.upcast();
+        }
+        return gst_pbutils::EncodingContainerProfile::builder(&caps(&plan.container_caps))
+            .name("phosphor-film")
+            .add_profile(audio)
+            .build()
+            .upcast();
+    }
+    let video = gst_pbutils::EncodingVideoProfile::builder(&caps(&plan.video_caps))
+        .preset_name(&plan.video_factory)
+        .presence(0)
+        .build();
+    gst_pbutils::EncodingContainerProfile::builder(&caps(&plan.container_caps))
+        .name("phosphor-film")
+        .add_profile(video)
+        .add_profile(audio)
+        .build()
+        .upcast()
+}
+
+/// Frames go straight from the compositor into the GIF encoder.
+fn gif_sink(out: &std::path::Path, fps: (i32, i32)) -> Result<gst::Element, String> {
+    let bin = gst::parse::bin_from_description(
+        "videoconvert ! video/x-raw,format=RGBA ! appsink name=gif sync=false max-buffers=2",
+        true,
     )
-    .name("phosphor-film")
-    .add_profile(video)
-    .add_profile(audio)
-    .build()
+    .map_err(|e| e.to_string())?;
+    let sink = bin
+        .by_name("gif")
+        .and_then(|e| e.downcast::<gst_app::AppSink>().ok())
+        .ok_or("no GIF sink")?;
+    let file = std::fs::File::create(out).map_err(|e| e.to_string())?;
+    let mut file = Some(std::io::BufWriter::new(file));
+    let mut enc: Option<gif::Encoder<std::io::BufWriter<std::fs::File>>> = None;
+    let delay = (100.0 * fps.1 as f64 / fps.0 as f64).round().max(2.0) as u16;
+    let mut last: Option<gst::ClockTime> = None;
+    sink.set_callbacks(
+        gst_app::AppSinkCallbacks::builder()
+            .new_sample(move |s| {
+                let sample = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                let buf = sample.buffer().ok_or(gst::FlowError::Error)?;
+                if last.is_some() && buf.pts() <= last {
+                    return Ok(gst::FlowSuccess::Ok);
+                }
+                last = buf.pts();
+                let info = sample
+                    .caps()
+                    .and_then(|c| gst_video::VideoInfo::from_caps(c).ok())
+                    .ok_or(gst::FlowError::NotNegotiated)?;
+                let (w, h) = (info.width() as usize, info.height() as usize);
+                let map = buf.map_readable().map_err(|_| gst::FlowError::Error)?;
+                let mut px = Vec::with_capacity(w * h * 4);
+                let stride = info.stride()[0] as usize;
+                for y in 0..h {
+                    px.extend_from_slice(&map[y * stride..y * stride + w * 4]);
+                }
+                // GIF transparency is all-or-nothing; a film frame is solid.
+                px.chunks_mut(4).for_each(|p| p[3] = 255);
+                if enc.is_none() {
+                    let f = file.take().ok_or(gst::FlowError::Error)?;
+                    let mut e = gif::Encoder::new(f, w as u16, h as u16, &[])
+                        .map_err(|_| gst::FlowError::Error)?;
+                    e.set_repeat(gif::Repeat::Infinite)
+                        .map_err(|_| gst::FlowError::Error)?;
+                    enc = Some(e);
+                }
+                let mut f = gif::Frame::from_rgba_speed(w as u16, h as u16, &mut px, 10);
+                f.delay = delay;
+                enc.as_mut()
+                    .ok_or(gst::FlowError::Error)?
+                    .write_frame(&f)
+                    .map_err(|_| gst::FlowError::Error)?;
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
+    Ok(bin.upcast())
 }
 
 use std::str::FromStr;
@@ -988,29 +1206,51 @@ pub fn render(
 ) -> Result<Engine, String> {
     // encodebin only considers encoders with a rank; some good ones (e.g.
     // avenc_aac, avenc_ac3) have none, so rank the chosen pair for this run.
-    for f in [&plan.video_factory, &plan.audio_factory] {
+    for f in [&plan.video_factory, &plan.audio_factory]
+        .into_iter()
+        .filter(|f| !f.is_empty())
+    {
         if let Some(fac) = gst::ElementFactory::find(f) {
             if fac.rank() < gst::Rank::PRIMARY {
                 fac.set_rank(gst::Rank::PRIMARY);
             }
         }
     }
-    let mut eng = Engine::new(gpu_grade)?;
+    crate::export::check_target(p, out_path)?;
+    let part = crate::export::part_path(out_path);
+    let mut eng = Engine::with_tracks(gpu_grade, !plan.is_sound_only(), !plan.is_gif())?;
+    let (fps_num, fps_den) = plan.fps.unwrap_or((p.canvas.fps_num, p.canvas.fps_den));
     eng.set_output_par(
         plan.width,
         plan.height,
-        p.canvas.fps_num,
-        p.canvas.fps_den,
+        fps_num,
+        fps_den,
         plan.pixel_aspect.unwrap_or(1.0),
     );
     eng.rebuild(p)?;
+    if !eng.skipped.is_empty() {
+        // A preview may limp along; a finished film may not lose a clip.
+        return Err(format!(
+            "couldn't use {}. Is the file still there, and does Codecs show its format?",
+            eng.skipped.join(", ")
+        ));
+    }
+    eng.target = Some((part.clone(), out_path.to_path_buf()));
+    if plan.is_gif() {
+        let sink = gif_sink(&part, (fps_num, fps_den))?;
+        eng.pipeline.set_property("video-sink", &sink);
+        eng.pipeline
+            .set_mode(ges::PipelineFlags::VIDEO_PREVIEW)
+            .map_err(|e| format!("couldn't switch to export: {e}"))?;
+        return Ok(eng);
+    }
     // Hook encoder set-up BEFORE the render settings: GES builds encodebin
     // (encoder, muxer) while applying them, so a hook connected afterwards
     // never sees them (0.1.0 bug: bitrates were silently left at defaults).
     let plan2 = plan.clone();
     eng.pipeline
         .connect_deep_element_added(move |_, _, el| prepare_element(el, &plan2));
-    let uri = crate::media::to_uri(out_path);
+    let uri = crate::media::to_uri(&part);
     let profile = encoding_profile(plan);
     eng.pipeline
         .set_render_settings(&uri, &profile)
@@ -1045,7 +1285,7 @@ pub fn render_blocking(
             match msg.view() {
                 gst::MessageView::Eos(_) => break,
                 gst::MessageView::Error(e) => {
-                    eng.stop();
+                    eng.discard();
                     return Err(format!(
                         "{} ({})",
                         e.error(),
@@ -1059,7 +1299,7 @@ pub fn render_blocking(
             progress((pos / total).clamp(0.0, 1.0));
         }
     }
-    eng.stop();
+    eng.finish()?;
     progress(1.0);
     Ok(())
 }

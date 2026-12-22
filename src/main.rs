@@ -8,7 +8,9 @@
 //!   phosphor-film --list-commands     the commands Phosphor can send
 //!   phosphor-film --export P.pfilm PRESET OUT   export without the window
 //!                 PRESET: bluray-player[-25|-50|-100], bluray-archive[-25|-50|-100],
-//!                         jellyfin-hevc, jellyfin-h264
+//!                         jellyfin-hevc, jellyfin-h264, mp4, avi, gif,
+//!                         wav, flac, mp3, m4a, opus
+//!                 then, if wanted: SIZE (480p 720p 1080p 1440p 4k 6k film) and FPS (24, 23.976, 30...)
 //!   phosphor-film --list-capture-devices   capture cards, cameras, mics and their modes
 //!   phosphor-film --selftest          check the GPU grade and the engine
 //!   phosphor-film --version
@@ -30,7 +32,7 @@ fn init() -> Result<(), String> {
 }
 
 fn parse_preset(s: &str) -> Option<export::Preset> {
-    use export::{Disc, Preset};
+    use export::{Disc, Preset, SoundFormat};
     let disc = |s: &str| match s.rsplit('-').next() {
         Some("25") => Disc::Bd25,
         Some("100") => Disc::Bd100,
@@ -41,6 +43,24 @@ fn parse_preset(s: &str) -> Option<export::Preset> {
         x if x.starts_with("bluray-archive") => Preset::BluRayArchive { disc: disc(x) },
         "jellyfin-hevc" | "jellyfin" => Preset::Jellyfin { hevc: true },
         "jellyfin-h264" => Preset::Jellyfin { hevc: false },
+        "mp4" | "youtube" | "x" => Preset::Web,
+        "avi" => Preset::Avi,
+        "gif" => Preset::Gif,
+        "wav" => Preset::Sound {
+            format: SoundFormat::Wav,
+        },
+        "flac" => Preset::Sound {
+            format: SoundFormat::Flac,
+        },
+        "mp3" => Preset::Sound {
+            format: SoundFormat::Mp3,
+        },
+        "m4a" => Preset::Sound {
+            format: SoundFormat::M4a,
+        },
+        "opus" => Preset::Sound {
+            format: SoundFormat::Opus,
+        },
         _ => return None,
     })
 }
@@ -62,7 +82,7 @@ fn main() -> ExitCode {
                 include_str!("main.rs")
                     .lines()
                     .skip(3)
-                    .take(12)
+                    .take(15)
                     .map(|l| l.trim_start_matches("//!"))
                     .collect::<Vec<_>>()
                     .join("\n")
@@ -154,13 +174,22 @@ fn main() -> ExitCode {
                 return fail(format!("unknown preset {}", args[2]));
             };
             codecs::set_gpu_decode(true);
-            let plan = match export::plan(
-                preset,
-                p.duration(),
-                p.canvas.width,
-                p.canvas.height,
-                &codecs::available_factories(),
-            ) {
+            let mut o = export::Options::new(preset);
+            match args.get(4).map(|s| s.as_str()) {
+                None => {}
+                Some("film") => o.size = None,
+                Some(s) => match export::Size::from_id(s) {
+                    Some(z) => o.size = Some(z),
+                    None => return fail(format!("unknown size {s} (try 1080p, 4k or film)")),
+                },
+            }
+            if let Some(f) = args.get(5) {
+                match f.parse::<f64>() {
+                    Ok(v) if v > 0.0 => o.fps = Some(phosphor_film::ui::fps_fraction(v)),
+                    _ => return fail(format!("{f} isn't a frame rate")),
+                }
+            }
+            let plan = match export::plan_with(&o, &p, &codecs::available_factories()) {
                 Ok(pl) => pl,
                 Err(e) => return fail(e),
             };

@@ -144,6 +144,31 @@ impl Spatial {
     }
 }
 
+/// What shows behind a clip: through its green screen, or beside it when it
+/// doesn't fill the frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Behind {
+    /// A blurred copy of the clip itself (wide footage in a vertical film).
+    Itself,
+    /// A picture, held for as long as the clip.
+    Picture { path: String, w: u32, h: u32 },
+    /// A video, looped for as long as the clip.
+    Video {
+        path: String,
+        w: u32,
+        h: u32,
+        length: f64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Background {
+    pub what: Behind,
+    /// 0..=100
+    pub blur: f32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClipFx {
@@ -172,6 +197,50 @@ pub struct ClipFx {
     pub spatial: Spatial,
     /// Remove sound that is equal in both channels (usually the voice).
     pub remove_voice: bool,
+    pub background: Option<Background>,
+}
+
+impl ClipFx {
+    /// Pull every number back into the range the engine can take. Project
+    /// files and the command bus can hold anything.
+    pub fn clamped(mut self) -> ClipFx {
+        fn n(v: &mut f64, lo: f64, hi: f64, or: f64) {
+            *v = if v.is_finite() { v.clamp(lo, hi) } else { or };
+        }
+        n(&mut self.speed, MIN_SPEED, MAX_SPEED, 1.0);
+        for v in [
+            &mut self.fade_in,
+            &mut self.fade_out,
+            &mut self.sound_fade_in,
+            &mut self.sound_fade_out,
+        ] {
+            n(v, 0.0, 60.0, 0.0);
+        }
+        for v in self.crop.iter_mut() {
+            n(v, 0.0, 0.9, 0.0);
+        }
+        // Always leave at least a tenth of the picture.
+        for (a, b) in [(0, 2), (1, 3)] {
+            let sum = self.crop[a] + self.crop[b];
+            if sum > 0.9 {
+                self.crop[a] *= 0.9 / sum;
+                self.crop[b] *= 0.9 / sum;
+            }
+        }
+        self.rotate = (self.rotate / 90 * 90) % 360;
+        n(&mut self.zoom, 0.05, 8.0, 1.0);
+        n(&mut self.pos[0], -2.0, 2.0, 0.0);
+        n(&mut self.pos[1], -2.0, 2.0, 0.0);
+        n(&mut self.opacity, 0.0, 1.0, 1.0);
+        let s = &mut self.spatial;
+        for v in [&mut s.blur, &mut s.vhs, &mut s.grain, &mut s.vignette] {
+            *v = if v.is_finite() { v.clamp(0.0, 100.0) } else { 0.0 };
+        }
+        if let Some(b) = &mut self.background {
+            b.blur = if b.blur.is_finite() { b.blur.clamp(0.0, 100.0) } else { 0.0 };
+        }
+        self
+    }
 }
 
 impl Default for ClipFx {
@@ -194,6 +263,7 @@ impl Default for ClipFx {
             motion: Motion::None,
             spatial: Spatial::default(),
             remove_voice: false,
+            background: None,
         }
     }
 }
