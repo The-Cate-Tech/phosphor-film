@@ -1059,14 +1059,18 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
     if let Some(r) = &s.recorder {
         let (y, lh) = lane_rect(&s.project, TrackRef::Narration);
         let x0 = v.x(r.start_at);
-        let x1 = v.x(r.start_at + r.elapsed());
+        let head = r.head.unwrap_or(r.elapsed());
+        let x1 = v.x(r.start_at + r.elapsed() - head);
         rounded(cr, x0, y + 4.0, (x1 - x0).max(2.0), lh - 8.0, 5.0);
         set(cr, paint::RED, 0.25);
         cr.fill()?;
         let mid = y + lh / 2.0;
         set(cr, paint::RED, 0.95);
         for (i, db) in s.live_levels.iter().enumerate() {
-            let x = v.x(r.start_at + i as f64 * 0.05);
+            let x = v.x(r.start_at + i as f64 * 0.05 - head);
+            if x < x0 {
+                continue;
+            }
             let a = crate::narration::meter_fraction(*db) * (lh / 2.0 - 6.0);
             cr.rectangle(x, mid - a, (0.05 * v.pps).max(1.0), a * 2.0);
         }

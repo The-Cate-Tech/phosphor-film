@@ -850,7 +850,7 @@ fn start_jobs(
     } else {
         path
     };
-    app.engine.borrow().pause();
+    app.pause();
     let gpu = app.engine.borrow().gpu_grade;
     let eng = crate::timeline::render(&film, &plan, &path, gpu)?;
     if eng.pipeline.set_state(gst::State::Playing).is_err() {

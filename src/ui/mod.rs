@@ -110,7 +110,17 @@ pub struct Widgets {
     pub guides: gtk::DrawingArea,
 }
 
+/// The preview after an edit: opening at the start, then going to the
+/// playhead, then showing (and playing, if it was).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Waking {
+    jumped: bool,
+    play: bool,
+    since: Instant,
+}
+
 pub struct App {
+    waking: Cell<Option<Waking>>,
     pub state: RefCell<State>,
     pub engine: RefCell<Engine>,
     pub w: std::cell::OnceCell<Widgets>,
@@ -193,6 +203,7 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         requests: RefCell::new(None),
         rebuild_pending: Cell::new(None),
         export_job: RefCell::new(None),
+        waking: Cell::new(None),
         export_cancel: Cell::new(false),
         last_say: RefCell::new(None),
         assets: Default::default(),
@@ -1316,11 +1327,14 @@ impl App {
     /// The project as the viewer should show it (squeezed A/B view or not).
     fn view_project(&self) -> Project {
         let s = self.state.borrow();
-        if s.squeezed_view {
+        let mut p = if s.squeezed_view {
             crate::anamorphic::squeezed_view(&s.project)
         } else {
             s.project.clone()
-        }
+        };
+        // Don't play old takes into the microphone.
+        p.narration.muted |= s.recorder.is_some();
+        p
     }
 
     fn preview_size_for(&self, p: &Project) -> (u32, u32) {
@@ -1373,16 +1387,15 @@ impl App {
             return; // called again when the files are open
         }
         let (w, h) = self.preview_size_for(&project);
-        let (fps_num, fps_den, playhead) = (
-            project.canvas.fps_num,
-            project.canvas.fps_den,
-            self.state.borrow().playhead,
-        );
-        let playing = self.engine.borrow().is_playing();
-        {
-            // Stopping empties the viewer for a moment: leave the last frame
-            // underneath so it doesn't blink.
-            if let Some(w) = self.w.get() {
+        let (fps_num, fps_den) = (project.canvas.fps_num, project.canvas.fps_den);
+        let play = match self.waking.get() {
+            Some(w) => w.play,
+            None => self.engine.borrow().is_playing(),
+        };
+        if let Some(w) = self.w.get() {
+            // The new preview takes a moment to open: keep the last frame up
+            // until it's there. (Mid-wake that frame is already showing.)
+            if self.waking.get().is_none() {
                 if let Some(p) = w.picture.paintable() {
                     let (pw, ph) = (p.intrinsic_width() as f64, p.intrinsic_height() as f64);
                     if pw > 0.0 && ph > 0.0 {
@@ -1392,24 +1405,81 @@ impl App {
                     }
                 }
             }
+            w.still.set_visible(true);
+            w.picture.set_opacity(0.0);
+            w.guides.queue_draw();
+        }
+        let done = {
             let mut e = self.engine.borrow_mut();
             e.resize_next(w, h, fps_num, fps_den);
-            if let Err(err) = e.rebuild(&project) {
-                drop(e);
-                self.toast(&format!("Preview problem: {err}"));
+            e.rebuild(&project)
+        };
+        if let Err(err) = done {
+            self.toast(&format!("Preview problem: {err}"));
+        }
+        self.waking.set(Some(Waking {
+            jumped: false,
+            play,
+            since: Instant::now(),
+        }));
+        let _ = self
+            .engine
+            .borrow()
+            .pipeline
+            .set_state(gst::State::Paused);
+    }
+
+    /// Carry a waking preview on: called when the pipeline has settled.
+    fn wake(self: &Rc<Self>) {
+        let Some(mut w) = self.waking.get() else {
+            return;
+        };
+        let e = self.engine.borrow();
+        if !w.jumped {
+            w.jumped = true;
+            let (ph, last) = {
+                let s = self.state.borrow();
+                let c = &s.project.canvas;
+                (s.playhead, s.project.duration() - c.frame() * 1.2)
+            };
+            let ph = ph.min(last);
+            if ph > 0.001 {
+                self.waking.set(Some(w));
+                e.seek(ph, true);
                 return;
             }
         }
-        let e = self.engine.borrow();
-        let _ = e.pipeline.set_state(gst::State::Paused);
-        let _ = e.pipeline.state(gst::ClockTime::from_mseconds(500));
-        e.seek(playhead, true);
-        if playing {
+        self.waking.set(None);
+        if let Some(x) = self.w.get() {
+            x.picture.set_opacity(1.0);
+            // A film that has become shorter or see-through mustn't show the
+            // old frame behind it.
+            x.still.set_visible(false);
+        }
+        if w.play {
             e.play();
         }
-        drop(e);
-        if let Some(w) = self.w.get() {
-            w.guides.queue_draw();
+    }
+
+    fn is_playing(&self) -> bool {
+        match self.waking.get() {
+            Some(w) => w.play,
+            None => self.engine.borrow().is_playing(),
+        }
+    }
+
+    pub fn play(&self) {
+        match self.waking.get() {
+            Some(w) => self.waking.set(Some(Waking { play: true, ..w })),
+            None => self.engine.borrow().play(),
+        }
+    }
+
+    pub fn pause(&self) {
+        if let Some(w) = self.waking.get() {
+            self.waking.set(Some(Waking { play: false, ..w }));
+        } else {
+            self.engine.borrow().pause();
         }
     }
 
@@ -1430,9 +1500,8 @@ impl App {
     }
 
     pub fn toggle_play(self: &Rc<Self>) {
-        let playing = self.engine.borrow().is_playing();
-        if playing {
-            self.engine.borrow().pause();
+        if self.is_playing() {
+            self.pause();
         } else {
             let (ph, dur) = {
                 let s = self.state.borrow();
@@ -1445,13 +1514,13 @@ impl App {
             if ph >= dur - 0.05 {
                 self.seek(0.0, true);
             }
-            self.engine.borrow().play();
+            self.play();
         }
         self.update_play_icon();
     }
 
     fn update_play_icon(&self) {
-        let playing = self.engine.borrow().is_playing()
+        let playing = self.is_playing()
             || self.engine.borrow().pipeline.pending_state() == gst::State::Playing;
         self.w().play.set_icon_name(if playing {
             "pf-pause-symbolic"
@@ -1468,8 +1537,10 @@ impl App {
             // The very end has no picture of its own: show the last frame.
             s.project.duration() - s.project.canvas.frame() * 1.2
         };
-        if let Ok(e) = self.engine.try_borrow() {
-            e.seek(t.min(last).max(0.0), accurate);
+        match self.waking.get() {
+            // Not open yet: it goes to the playhead when it is.
+            Some(w) if !w.jumped => {}
+            _ => self.engine.borrow().seek(t.min(last).max(0.0), accurate),
         }
         self.update_timecode();
         self.w().timeline.queue_draw();
@@ -1501,19 +1572,42 @@ impl App {
         // Playback problems (each rebuild has a bus of its own, so read it here).
         let bus = self.engine.borrow().pipeline.bus();
         while let Some(m) = bus.as_ref().and_then(|b| b.pop()) {
-            if let gst::MessageView::Error(e) = m.view() {
-                self.toast(&format!("Playback problem: {}", e.error()));
-                eprintln!("phosphor-film: {:?}", e.debug());
+            match m.view() {
+                gst::MessageView::Error(e) => {
+                    self.toast(&format!("Playback problem: {}", e.error()));
+                    eprintln!("phosphor-film: {:?}", e.debug());
+                }
+                gst::MessageView::AsyncDone(_) => self.wake(),
+                _ => {}
             }
         }
+        // A file that never opens mustn't leave the viewer waiting for ever.
+        if self
+            .waking
+            .get()
+            .is_some_and(|w| w.since.elapsed().as_secs() >= 5)
+        {
+            self.waking.set(self.waking.get().map(|w| Waking {
+                jumped: true,
+                ..w
+            }));
+            self.wake();
+        }
         // Playhead.
-        let playing = self.engine.borrow().is_playing();
+        let playing = self.waking.get().is_none() && self.engine.borrow().is_playing();
         if playing {
             if let Some(pos) = self.engine.borrow().position() {
                 let dur = self.state.borrow().project.duration();
                 self.state.borrow_mut().playhead = pos;
                 if pos >= dur && dur > 0.0 && self.state.borrow().recorder.is_none() {
                     self.engine.borrow().pause();
+                }
+                // The microphone starts before the picture does: remember by how
+                // much, so the voice lands where it was said.
+                if let Some(r) = &mut self.state.borrow_mut().recorder {
+                    if r.head.is_none() && pos > r.start_at + 0.001 {
+                        r.head = Some((r.elapsed() - (pos - r.start_at)).max(0.0));
+                    }
                 }
                 self.follow_playhead();
             }
@@ -1538,7 +1632,7 @@ impl App {
                 .borrow()
                 .recorder
                 .as_ref()
-                .is_some_and(|r| r.start_at + r.elapsed() >= until);
+                .is_some_and(|r| r.head.is_some_and(|h| r.start_at + r.elapsed() - h >= until));
             if past {
                 self.w().record.set_active(false);
             }
@@ -1662,10 +1756,9 @@ impl App {
                         let mut s = self.state.borrow_mut();
                         s.recorder = Some(r);
                         s.live_levels.clear();
-                        s.project.narration.muted = true;
                     }
                     self.rebuild_now();
-                    self.engine.borrow().play();
+                    self.play();
                     self.toast("Recording narration. Press the red button again to stop.");
                 }
                 Err(e) => {
@@ -1677,32 +1770,32 @@ impl App {
         } else {
             let rec = self.state.borrow_mut().recorder.take();
             self.record_until.set(None);
-            self.engine.borrow().pause();
-            self.state.borrow_mut().project.narration.muted = false;
+            self.pause();
             self.w().meter.set_value(0.0);
             if let Some(r) = rec {
                 let start = r.start_at;
+                let head = r.head.unwrap_or(0.0);
                 match r.stop() {
-                    Ok((path, len)) => {
-                        let clip = Clip {
-                            id: 0,
-                            kind: ClipKind::Media {
+                    Ok((path, whole)) => {
+                        let len = whole - head;
+                        if len < 0.05 {
+                            self.toast("That take was too short to keep");
+                            self.rebuild_now();
+                            return;
+                        }
+                        let mut clip = Clip::new(
+                            ClipKind::Media {
                                 path: path.display().to_string(),
                                 has_video: false,
                                 has_audio: true,
                                 src_w: 0,
                                 src_h: 0,
-                                src_duration: len,
+                                src_duration: whole,
                             },
                             start,
-                            inpoint: 0.0,
-                            duration: len,
-                            grade: Default::default(),
-                            desqueeze: Default::default(),
-                            volume: 1.0,
-                            muted: false,
-                            fx: Default::default(),
-                        };
+                            len,
+                        );
+                        clip.inpoint = head;
                         self.edit(|p| {
                             // A new take replaces what it records over.
                             edit::delete_range(
@@ -1843,18 +1936,18 @@ impl App {
                     .collect();
                 Reply::ok(
                     json!({"duration": s.project.duration(), "playhead": s.playhead,
-                    "playing": self.engine.borrow().is_playing(), "clips": clips,
+                    "playing": self.is_playing(), "clips": clips,
                     "canvas": [s.project.canvas.width, s.project.canvas.height]}),
                 )
             }
             Command::Play => {
-                if !self.engine.borrow().is_playing() {
+                if !self.is_playing() {
                     self.toggle_play();
                 }
                 Reply::ok(json!(null))
             }
             Command::Pause => {
-                self.engine.borrow().pause();
+                self.pause();
                 Reply::ok(json!(null))
             }
             Command::Seek { t } => {
