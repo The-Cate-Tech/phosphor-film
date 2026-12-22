@@ -560,7 +560,7 @@ fn listen(app: &Rc<App>, ears: crate::engines::Ears, lang: &'static str) {
         app.toast("Add something with talking in it first");
         return;
     }
-    app.engine.borrow().pause();
+    app.pause();
     let cancel = Cancel::default();
     *app.tools.listening.borrow_mut() = Some(cancel.clone());
     *app.tools.heard.borrow_mut() = "Getting the sound ready…".into();

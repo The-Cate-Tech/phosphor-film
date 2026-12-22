@@ -18,6 +18,8 @@ pub struct Recorder {
     pub path: PathBuf,
     /// Timeline time the take started at.
     pub start_at: f64,
+    /// Seconds recorded before the film began to play. Known once it does.
+    pub head: Option<f64>,
     started: std::time::Instant,
 }
 
@@ -69,6 +71,7 @@ impl Recorder {
             pipeline,
             path,
             start_at,
+            head: None,
             started: std::time::Instant::now(),
         })
     }
