@@ -51,7 +51,8 @@ pub fn pick_media(app: &Rc<App>, lane: TrackRef, at: f64) {
         &[
             "*.mov", "*.mp4", "*.mkv", "*.m2ts", "*.mts", "*.wav", "*.flac", "*.mp3", "*.m4a",
             "*.aac", "*.ogg", "*.opus", "*.webm", "*.avi", "*.m4v", "*.gif", "*.rw2", "*.dng",
-            "*.png", "*.jpg", "*.jpeg", "*.webp", "*.tif", "*.tiff",
+            "*.arw", "*.cr2", "*.cr3", "*.nef", "*.raf", "*.orf", "*.pef", "*.bmp", "*.png",
+            "*.jpg", "*.jpeg", "*.webp", "*.tif", "*.tiff",
         ],
     );
     let all = filter("All files", &["*"]);
@@ -1359,7 +1360,8 @@ pub async fn ask_lens(
             w as f64 / h.max(1) as f64
         )),
     );
-    let lenses: Vec<Lens> = app.state.borrow().settings.lenses.clone();
+    let mine = app.state.borrow().settings.lenses.len();
+    let lenses: Vec<Lens> = app.lenses();
     let factors = [1.25, 1.33, 1.35, 1.5, 1.55, 1.6, 1.65, 1.8, 2.0];
     let mut items: Vec<String> = vec!["Normal lens (no squeeze)".into()];
     items.extend(
@@ -1370,7 +1372,12 @@ pub async fn ask_lens(
     items.extend(factors.iter().map(|f| format!("{f:.2}x anamorphic")));
     let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
     let choice = gtk::DropDown::from_strings(&refs);
-    choice.set_selected(if lenses.is_empty() { 2 } else { 1 });
+    // Your own lens if you've saved one, else plain 1.33x, the usual one.
+    choice.set_selected(if mine == 0 {
+        lenses.len() as u32 + 2
+    } else {
+        1
+    });
     let area = gtk::DropDown::from_strings(&["Shot full frame", "Shot Super 35 / APS-C"]);
     let all = gtk::CheckButton::with_label("Use this lens for every new clip in this project");
     all.set_active(true);

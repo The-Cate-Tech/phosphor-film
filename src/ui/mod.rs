@@ -887,6 +887,13 @@ impl App {
         }
     }
 
+    /// Your saved lenses first, then the ones Film knows by name.
+    pub fn lenses(&self) -> Vec<crate::desqueeze::Lens> {
+        let mut v = self.state.borrow().settings.lenses.clone();
+        v.extend(crate::desqueeze::known_lenses());
+        v
+    }
+
     pub fn ask_open(self: &Rc<Self>) {
         let a = self.clone();
         dialogs::guard_unsaved(self, move || dialogs::open_project(&a));
@@ -1422,11 +1429,7 @@ impl App {
             play,
             since: Instant::now(),
         }));
-        let _ = self
-            .engine
-            .borrow()
-            .pipeline
-            .set_state(gst::State::Paused);
+        let _ = self.engine.borrow().pipeline.set_state(gst::State::Paused);
     }
 
     /// Carry a waking preview on: called when the pipeline has settled.
@@ -1587,10 +1590,8 @@ impl App {
             .get()
             .is_some_and(|w| w.since.elapsed().as_secs() >= 5)
         {
-            self.waking.set(self.waking.get().map(|w| Waking {
-                jumped: true,
-                ..w
-            }));
+            self.waking
+                .set(self.waking.get().map(|w| Waking { jumped: true, ..w }));
             self.wake();
         }
         // Playhead.
@@ -1627,12 +1628,10 @@ impl App {
             self.w().timeline.queue_draw();
         }
         if let Some(until) = self.record_until.get() {
-            let past = self
-                .state
-                .borrow()
-                .recorder
-                .as_ref()
-                .is_some_and(|r| r.head.is_some_and(|h| r.start_at + r.elapsed() - h >= until));
+            let past = self.state.borrow().recorder.as_ref().is_some_and(|r| {
+                r.head
+                    .is_some_and(|h| r.start_at + r.elapsed() - h >= until)
+            });
             if past {
                 self.w().record.set_active(false);
             }

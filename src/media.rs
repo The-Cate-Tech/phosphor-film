@@ -43,9 +43,15 @@ pub fn is_image_path(p: &std::path::Path) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| IMAGE_EXTS.contains(&e.to_ascii_lowercase().as_str()))
         .unwrap_or(false)
+        || crate::stills::is_raw(p)
 }
 
 pub fn to_uri(path: &std::path::Path) -> String {
+    // A RAW photo stands for the finished picture inside it.
+    let inner = crate::stills::is_raw(path)
+        .then(|| crate::stills::picture_of(path).ok())
+        .flatten();
+    let path = inner.as_deref().unwrap_or(path);
     let path = &std::path::absolute(path).unwrap_or(path.to_path_buf());
     gst::glib::filename_to_uri(path, None)
         .map(|u| u.to_string())
@@ -135,6 +141,9 @@ pub fn decode_notes(v: &VideoInfo, nvdec_h264: bool, nvdec_h265: bool) -> Vec<St
 }
 
 pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
+    if crate::stills::is_raw(path) {
+        crate::stills::picture_of(path)?;
+    }
     let uri = to_uri(path);
     let disc = gst_pbutils::Discoverer::new(gst::ClockTime::from_seconds(20))
         .map_err(|e| e.to_string())?;

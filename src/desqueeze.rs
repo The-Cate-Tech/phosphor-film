@@ -112,6 +112,32 @@ pub struct Lens {
     pub notes: String,
 }
 
+/// Lenses Film knows by name (Sirui's anamorphics, as listed by Sirui in
+/// 2026). Mind the 135mm Venus: 1.8x, unlike its siblings.
+pub fn known_lenses() -> Vec<Lens> {
+    use Coverage::{FullFrame, Super35};
+    [
+        ("Sirui 24/35/50/75mm 1.33x (S35)", 1.33, Super35),
+        ("Sirui AF 20/40mm 1.33x (S35)", 1.33, Super35),
+        ("Sirui Venus 35/50/75/100/150mm", 1.6, FullFrame),
+        ("Sirui Venus 135mm", 1.8, FullFrame),
+        ("Sirui Venus 1.6x + 1.25x adapter", 2.0, FullFrame),
+        ("Sirui Venus 135mm + 1.25x adapter", 2.25, FullFrame),
+        ("Sirui Saturn 35/50/75mm", 1.6, FullFrame),
+        ("Sirui IronStar (all)", 1.5, FullFrame),
+        ("Sirui Astra 50/75/100mm", 1.33, FullFrame),
+    ]
+    .into_iter()
+    .map(|(name, factor, coverage)| Lens {
+        name: name.into(),
+        factor,
+        coverage,
+        vignette_crop: 0.0,
+        notes: String::new(),
+    })
+    .collect()
+}
+
 impl Lens {
     pub fn validate(&self) -> Result<(), String> {
         if self.name.trim().is_empty() {
@@ -306,6 +332,21 @@ pub fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_lenses_are_sound() {
+        let l = known_lenses();
+        for x in &l {
+            x.validate().unwrap();
+            assert_eq!(l.iter().filter(|y| y.name == x.name).count(), 1);
+        }
+        let v = |n: &str| l.iter().find(|x| x.name == n).unwrap().factor;
+        assert_eq!(v("Sirui Venus 135mm"), 1.8);
+        // An S35 lens on a full-frame 6K clip is cropped to what it covers.
+        let d = l[0].to_desqueeze(Coverage::FullFrame);
+        let g = d.geometry(5952, 3968);
+        assert!((g.aspect() - 1.5 * 1.33).abs() < 0.01, "{}", g.aspect());
+    }
 
     #[test]
     fn spherical_is_untouched() {
