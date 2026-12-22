@@ -22,6 +22,7 @@ pub mod grade;
 pub mod gstplugin;
 pub mod icons;
 pub mod library;
+pub mod lookbin;
 pub mod lut;
 pub mod media;
 pub mod narration;

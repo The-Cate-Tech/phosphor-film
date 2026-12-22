@@ -95,6 +95,12 @@ pub fn register() -> Result<(), glib::BoolError> {
     )?;
     gst::Element::register(
         None,
+        "phosphorlook",
+        gst::Rank::NONE,
+        crate::lookbin::Look::static_type(),
+    )?;
+    gst::Element::register(
+        None,
         "phosphorspeed",
         gst::Rank::NONE,
         crate::speedelement::Speed::static_type(),
