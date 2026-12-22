@@ -661,8 +661,9 @@ impl Engine {
             parts.push("videoconvert ! video/x-raw,format=RGBA ! phosphorfx".into());
         }
         if !parts.is_empty() {
-            let fx = ges::Effect::new(&parts.join(" ! ")).map_err(|e| e.to_string())?;
+            let fx = ges::Effect::new("phosphorlook").map_err(|e| e.to_string())?;
             clip.add(&fx).map_err(|e| e.to_string())?;
+            set_child(&fx, "chain", parts.join(" ! ").to_value())?;
             if graded {
                 set_child(
                     &fx,
