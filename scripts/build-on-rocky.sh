@@ -22,9 +22,11 @@ fi
 top="$PWD/dist/rpmbuild"
 rpmbuild -ba --define "_topdir $top" --define "_sourcedir $PWD/dist" build-aux/rpm/phosphor-film.spec
 cp "$top"/RPMS/x86_64/phosphor-film-"$v"*.rpm "$top"/SRPMS/phosphor-film-"$v"*.rpm dist/
-# The AppImage uses the binary and the GES that were just built and tested.
-b="$(echo "$top"/BUILD/phosphor-film-*/phosphor-film-*-src "$top"/BUILD/phosphor-film-*-src | tr ' ' '\n' | grep -v '\*' | head -1)"
-GES_DIR="$(find "$top/BUILD" -type d -path '*ges-stage*/phosphor-film' | head -1)" \
-  FILM_BIN="$b/target/release/phosphor-film" bash build-aux/appimage/build-appimage.sh
+# The AppImage uses the very binary and GES inside that RPM (rpmbuild has
+# already tidied its build folder away).
+x="$top/unpacked"; rm -rf "$x"; mkdir -p "$x"
+rpm2cpio "$top"/RPMS/x86_64/phosphor-film-"$v"-*.rpm | ( cd "$x" && cpio -idm --quiet )
+GES_DIR="$x/usr/lib64/phosphor-film" FILM_BIN="$x/usr/bin/phosphor-film" \
+  bash build-aux/appimage/build-appimage.sh
 ( cd dist && sha256sum phosphor-film-"$v"*.rpm Phosphor-Film-"$v"-*.AppImage phosphor-film-"$v"*.tar.gz gst-editing-services-*.tar.xz > SHA256SUMS )
 ls -la dist

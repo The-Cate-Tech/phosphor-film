@@ -112,6 +112,7 @@ stage=%{_builddir}/ges-stage%{privlib}
 install -d %{buildroot}%{privlib}/gstreamer-1.0
 cp -a $stage/libges-1.0.so.0* %{buildroot}%{privlib}/
 install -m755 $stage/gstreamer-1.0/libgstnle.so $stage/gstreamer-1.0/libgstges.so %{buildroot}%{privlib}/gstreamer-1.0/
+strip --strip-unneeded %{buildroot}%{privlib}/libges-1.0.so.0.* %{buildroot}%{privlib}/gstreamer-1.0/*.so
 install -Dm644 gst-editing-services-%{ges_version}/COPYING.LIB LICENSE.gst-editing-services
 install -Dm644 data/%{app_id}.desktop %{buildroot}%{_datadir}/applications/%{app_id}.desktop
 install -Dm644 data/%{app_id}.metainfo.xml %{buildroot}%{_metainfodir}/%{app_id}.metainfo.xml
