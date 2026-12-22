@@ -53,6 +53,8 @@ pub fn add_local_plugin_paths() {
     let mut extra: Vec<String> = Vec::new();
     let home = std::env::var("HOME").unwrap_or_default();
     for base in [
+        // The RPM's private GES.
+        "/usr/lib64/phosphor-film",
         "/usr/local/lib64",
         "/usr/local/lib",
         &format!("{home}/.local/lib64"),

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.2.0 — 2026-12-22
+From bare bones to a full beginner editor. Rocky Linux 10 first, with the first RPM.
+
+**New**
+- Tools on the left: Text, Captions, Effects, Transitions, Sounds, Shape, Assistant.
+- Trim both ends of any clip, drag scenes into a new order, move sounds and labels between lanes, snapping.
+- Right-click a highlighted stretch: speed, dub, silence, export just that part.
+- Speed 10–800% with sound at its normal pitch.
+- Transitions, fades, crop, zoom, turn, mirror, opacity, movement, styles, VHS, grain, blur.
+- Green screen in one button, with pictures, looping videos or a blurred copy behind.
+- Two overlay tracks: picture-in-picture, logos, name labels.
+- Captions written by a speech model on this computer (Phosphor's, or whisper.cpp); edit, style, `.srt` in and out.
+- Assistant: a GGUF model proposes edits, you apply them.
+- Shorts in one click; square, 4:5, 4:3 and scope shapes.
+- Silver Screen Export: MP4, AVI, GIF, WAV, FLAC, MP3, M4A, Opus; 480p to 6K; frame rates; several sizes at once; time left; Stop.
+- Sounds: your music and effects folders, ten built-in effects. Volume to 200%, sound fades, voice removal, separate a clip's sound.
+- RAW stills (RW2 and others) at full size. Sirui lenses by name.
+- Projects save themselves; a crash offers your film back; closing asks first. F10 full screen.
+- RPM for Rocky/RHEL 10. The build needs no manual GES step any more.
+
+**Fixed (all were in 0.1)**
+- Crashes and freezes during quick edits (three separate causes, D37).
+- Delete on a song also cut the film above it.
+- Trimming music or a label moved the film.
+- Phone clips recorded upright came in stretched.
+- Titles with `&` or `<` showed nothing.
+- An export could overwrite the clip it was made from; a failed one left a broken file.
+- New and Open threw unsaved work away.
+- Narration landed late by however long playback took to start.
+- `sync_audio` ignored its `reference`.
+- `--export` failed with a relative output path.
+- Typing "s" or a space in a text box split the film or started playback.
+- Title margins differed between preview and export.
+
 ## 0.1.1 — 2026-12-20
 Anamorphic made seamless, and capture-card recording.
 - The film's shape follows the first clip after desqueeze (no more 16:9 crop until you press a button).
