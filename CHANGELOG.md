@@ -33,6 +33,9 @@ From bare bones to a full beginner editor. Rocky Linux 10 first, with the first 
 - `--export` failed with a relative output path.
 - Typing "s" or a space in a text box split the film or started playback.
 - Title margins differed between preview and export.
+- A black frame could flash at a cut, or a cut land one frame early or late.
+- Skipping to a point just after two close cuts could show grey rubbish in players (x264 and x265 exports).
+- On Rocky, cropped clips could end the program (libav and videocrop).
 
 ## 0.1.1 — 2026-12-20
 Anamorphic made seamless, and capture-card recording.

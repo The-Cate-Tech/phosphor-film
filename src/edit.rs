@@ -465,7 +465,7 @@ pub fn set_transition(
 /// Tidy up after an edit: scenes may only overlap where a transition joins
 /// them, and never by more than half of either one.
 pub fn normalize(p: &mut Project) {
-    p.video.sort();
+    whole_frames(p);
     for i in 0..p.video.clips.len() {
         if i == 0 {
             p.video.clips[0].fx.transition = None;
@@ -489,9 +489,44 @@ pub fn normalize(p: &mut Project) {
             p.video.clips[i].fx.transition = Some(crate::fx::TransitionKind::Crossfade);
         }
     }
+    whole_frames(p);
     for t in Project::all_tracks() {
         if t != TrackRef::Video {
             separate(p, t);
+        }
+    }
+}
+
+/// Scenes on the main track last a whole number of the film's frames and
+/// begin on one. Without this, scenes that touch can end up a sliver of a
+/// frame apart, and that sliver is drawn as a black frame at the cut.
+/// Lengths are rounded down, never past the end of the footage; whatever
+/// comes later follows along, so sound stays with its picture.
+pub fn whole_frames(p: &mut Project) {
+    let fps = p.canvas.fps();
+    if !(fps > 0.0 && fps.is_finite()) {
+        return;
+    }
+    // Up, so a transition never grows past the half of a scene it may take.
+    let near = |t: f64| (t * fps - 1e-3).ceil().max(0.0) / fps;
+    p.video.sort();
+    for i in 0..p.video.clips.len() {
+        let c = &p.video.clips[i];
+        let (id, start) = (c.id, c.start);
+        let moved = near(start) - start;
+        if moved.abs() > 1e-9 {
+            shift_from(p, start, moved, u64::MAX);
+        }
+        let c = &mut p.video.clips[i];
+        // Exactly on the grid, so rounding never adds up.
+        c.start = near(c.start);
+        let len = ((c.duration * fps + 1e-3).floor().max(1.0)) / fps;
+        let less = c.duration - len;
+        c.duration = len;
+        if less > 1e-9 {
+            if let Some(next) = p.video.clips.get(i + 1).map(|n| n.start) {
+                shift_from(p, next, -less, id);
+            }
         }
     }
 }
@@ -836,11 +871,38 @@ mod tests {
     }
 
     #[test]
+    fn scenes_fit_whole_frames() {
+        let mut p = Project::default();
+        p.canvas.fps_num = 24;
+        p.canvas.fps_den = 1;
+        // Sound a little longer than the picture, as cameras write it.
+        for i in 0..5 {
+            add_clip(&mut p, TrackRef::Video, media(0.0, 2.12), i as f64 * 2.12);
+        }
+        let mut tone = media(0.0, 1.0);
+        if let ClipKind::Media { has_video, .. } = &mut tone.kind {
+            *has_video = false;
+        }
+        // Lined up with something inside the fourth scene.
+        let t = add_clip(&mut p, TrackRef::Audio(0), tone, 3.0 * 2.12 + 0.5);
+        normalize(&mut p);
+        for (i, c) in p.video.clips.iter().enumerate() {
+            assert!((c.start * 24.0 - (i * 50) as f64).abs() < 1e-9);
+            assert!((c.duration - 50.0 / 24.0).abs() < 1e-9);
+        }
+        let gap = p.find(t).unwrap().1.start - p.video.clips[3].start;
+        assert!((gap - 0.5).abs() < 1e-9, "sound stays with its picture");
+        let same = p.clone();
+        normalize(&mut p);
+        assert_eq!(p, same);
+    }
+
+    #[test]
     fn only_range_keeps_the_middle() {
         let mut p = Project::default();
         add_clip(&mut p, TrackRef::Video, media(0.0, 10.0), 0.0);
         let q = only_range(&p, 3.0, 5.0);
-        assert!((q.duration() - 2.0).abs() < 1e-6);
+        assert!((q.duration() - 2.0).abs() < p.canvas.frame());
         assert!((q.video.clips[0].inpoint - 3.0).abs() < 1e-6);
         assert_eq!(q.video.clips[0].start, 0.0);
     }

@@ -3,6 +3,7 @@
 //! Does the finished film look (and sound) right? Every test exports a real
 //! file and reads the colours and loudness back.
 
+use gst::prelude::*;
 use phosphor_film::{
     audiosync, captions, codecs, edit, export,
     fx::{ClipFx, Motion, TransitionKind},
@@ -101,7 +102,11 @@ fn put(p: &mut Project, t: TrackRef, c: Clip, at: f64) -> u64 {
 }
 
 fn export(p: &Project, dir: &Path) -> PathBuf {
-    let plan = export::plan(
+    export_at(p, dir, None)
+}
+
+fn export_at(p: &Project, dir: &Path, fps: Option<(i32, i32)>) -> PathBuf {
+    let mut plan = export::plan(
         export::Preset::Jellyfin { hevc: false },
         p.duration(),
         p.canvas.width,
@@ -109,6 +114,7 @@ fn export(p: &Project, dir: &Path) -> PathBuf {
         &codecs::available_factories(),
     )
     .unwrap();
+    plan.fps = fps;
     let out = dir.join("film.mkv");
     timeline::render_blocking(p, &plan, &out, false, |_| {}).unwrap();
     assert!(
@@ -116,6 +122,29 @@ fn export(p: &Project, dir: &Path) -> PathBuf {
         "length"
     );
     out
+}
+
+/// When each picture of a file is shown.
+fn frame_times(out: &Path) -> Vec<f64> {
+    let p = gst::parse::launch(&format!(
+        "filesrc location={} ! decodebin ! video/x-raw ! appsink name=s sync=false",
+        out.display()
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let sink = p
+        .by_name("s")
+        .unwrap()
+        .downcast::<gst_app::AppSink>()
+        .unwrap();
+    p.set_state(gst::State::Playing).unwrap();
+    let mut times = Vec::new();
+    while let Ok(s) = sink.pull_sample() {
+        times.push(s.buffer().unwrap().pts().unwrap().nseconds() as f64 / 1e9);
+    }
+    p.set_state(gst::State::Null).unwrap();
+    times
 }
 
 fn is(c: [u8; 3], want: u32) -> bool {
@@ -233,7 +262,8 @@ fn speed_changes_length_picture_and_sound() {
         let mut p = film(320, 180);
         let id = put(&mut p, TrackRef::Video, clip(&both), 0.0);
         edit::set_speed(&mut p, id, speed).unwrap();
-        assert!((p.duration() - want).abs() < 0.1);
+        // Some AAC encoders leave the sound a little longer than the picture.
+        assert!((p.duration() - want).abs() < 0.15, "{}", p.duration());
         let out = export(&p, d.path());
         expect(&out, want * 0.25, 0.5, 0.5, RED);
         expect(&out, want * 0.75, 0.5, 0.5, BLUE);
@@ -591,5 +621,87 @@ fn a_frame_of_the_finished_film() {
             "{c:?}"
         );
         assert!(c[0] > 40, "{c:?}");
+    }
+}
+
+/// Cuts land on their exact frame, and a player may jump to any moment.
+/// Twenty-three-frame photos of alternating shape make the encoder want
+/// key frames closer together than x264 and x265 like by default.
+#[test]
+fn cuts_are_frame_exact_and_every_jump_is_clean() {
+    if !ready() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let (r, b) = (
+        solid(d.path(), "r.mkv", RED, 4),
+        solid(d.path(), "b.mkv", BLUE, 4),
+    );
+    let still = |src: &Path, name: &str| {
+        let s = d.path().join(name);
+        launch(&format!(
+            "filesrc location={} ! decodebin ! videoconvert ! pngenc snapshot=true ! filesink location={}",
+            src.display(),
+            s.display()
+        ));
+        s
+    };
+    let (rs, bs) = (still(&r, "r.png"), still(&b, "b.png"));
+    let mut p = film(320, 180);
+    let len = 23.0 / 24.0;
+    for i in 0..5 {
+        let mut c = clip(if i % 2 == 0 { &rs } else { &bs });
+        c.duration = len;
+        // A turned photo reaches the mixer in another shape.
+        c.fx.rotate = if i % 2 == 0 { 0 } else { 180 };
+        put(&mut p, TrackRef::Video, c, i as f64 * len);
+    }
+    let out = export(&p, d.path());
+    for i in 0..5 * 23 {
+        let want = if (i / 23) % 2 == 0 { RED } else { BLUE };
+        // The edges, and a scatter in between.
+        if i % 23 < 2 || i % 23 > 20 || i % 7 == 0 {
+            expect(&out, (i as f64 + 0.5) / 24.0, 0.5, 0.5, want);
+        }
+    }
+}
+
+/// A 24 fps film saved at 30 fps, with a caption between frames: the right
+/// number of evenly spaced pictures, cuts in place, nothing black.
+#[test]
+fn another_frame_rate_stays_even() {
+    if !ready() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let (r, b) = (
+        solid(d.path(), "r.mkv", RED, 2),
+        solid(d.path(), "b.mkv", BLUE, 2),
+    );
+    let mut p = film(320, 180);
+    let len = 23.0 / 24.0;
+    for i in 0..4 {
+        let mut c = clip(if i % 2 == 0 { &r } else { &b });
+        c.duration = len;
+        put(&mut p, TrackRef::Video, c, i as f64 * len);
+    }
+    p.captions.push(phosphor_film::captions::Caption {
+        start: 1.013,
+        end: 2.377,
+        text: "Between frames".into(),
+    });
+    let out = export_at(&p, d.path(), Some((30, 1)));
+    let times = frame_times(&out);
+    assert!((times.len() as i64 - 115).abs() <= 1, "{}", times.len());
+    for w in times.windows(2) {
+        assert!((w[1] - w[0] - 1.0 / 30.0).abs() < 0.002, "{w:?}");
+    }
+    for i in 0..times.len() {
+        let t = times[i] + 0.016;
+        let scene = t / len;
+        if (scene - scene.round()).abs() > 0.04 {
+            let want = if scene as u32 % 2 == 0 { RED } else { BLUE };
+            expect(&out, t, 0.5, 0.3, want);
+        }
     }
 }

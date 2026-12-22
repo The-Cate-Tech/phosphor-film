@@ -244,10 +244,12 @@ fn configure_live_encoder(enc: &gst::Element) {
             set("pass", "quant");
             set("quantizer", "18");
             set("key-int-max", "60");
+            set("option-string", "min-keyint=1");
         }
         "x265enc" => {
             set("speed-preset", "ultrafast");
-            set("option-string", "crf=18");
+            set("key-int-max", "60");
+            set("option-string", "crf=18:min-keyint=1:open-gop=0");
         }
         "openh264enc" => {
             set("rate-control", "bitrate");

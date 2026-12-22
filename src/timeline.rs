@@ -25,6 +25,42 @@ pub fn ns(s: f64) -> gst::ClockTime {
     gst::ClockTime::from_nseconds((s.max(0.0) * 1e9).round() as u64)
 }
 
+/// A picture's place on the timeline: the exact time GStreamer gives the
+/// nearest frame of the output (it rounds down). Pictures that touch share
+/// the very same nanosecond, so no black frame can slip in between.
+fn on_frame(t: f64, fps: (i32, i32)) -> gst::ClockTime {
+    let (n, d) = (fps.0.max(1) as u128, fps.1.max(1) as u128);
+    let k = (t.max(0.0) * n as f64 / d as f64).round() as u128;
+    gst::ClockTime::from_nseconds((k * 1_000_000_000 * d / n) as u64)
+}
+
+/// A scene that begins on a rounded-down time can end with one picture too
+/// many, a nanosecond long, right before the next scene. Drop those.
+fn drop_slivers(track: &ges::VideoTrack) {
+    let watch = |pad: &gst::Pad| {
+        pad.add_probe(gst::PadProbeType::BUFFER, |_, info| {
+            let sliver = info
+                .buffer()
+                .and_then(|b| b.duration())
+                .is_some_and(|d| d < gst::ClockTime::from_useconds(500));
+            if sliver {
+                gst::PadProbeReturn::Drop
+            } else {
+                gst::PadProbeReturn::Ok
+            }
+        });
+    };
+    let pads = track.src_pads();
+    pads.iter().for_each(watch);
+    if pads.is_empty() {
+        track.connect_pad_added(move |_, pad| {
+            if pad.direction() == gst::PadDirection::Src {
+                watch(pad);
+            }
+        });
+    }
+}
+
 pub fn secs(t: gst::ClockTime) -> f64 {
     t.nseconds() as f64 / 1e9
 }
@@ -118,7 +154,9 @@ impl Engine {
                 .field("channels", 2i32)
                 .build(),
         );
+        drop_slivers(&video_track);
         let pipeline = ges::Pipeline::new();
+        crate::media::tame_decoders(&pipeline);
         pipeline
             .set_timeline(&timeline)
             .map_err(|e| e.to_string())?;
@@ -182,6 +220,10 @@ impl Engine {
     /// quick edits). Afterwards the pipeline is stopped: set it to Paused or
     /// Playing.
     pub fn rebuild(&mut self, p: &Project) -> Result<(), String> {
+        // Films saved by 0.1 may have scenes that don't fit whole frames.
+        let mut whole = p.clone();
+        crate::edit::whole_frames(&mut whole);
+        let p = &whole;
         if self.used {
             self.renew()?;
         }
@@ -317,8 +359,12 @@ impl Engine {
             let Some(clip) = ges::TitleClip::new() else {
                 return;
             };
-            clip.set_start(ns(start));
-            clip.set_duration(ns(end) - ns(start));
+            let (s, e) = (on_frame(start, self.fps), on_frame(end, self.fps));
+            if e <= s {
+                continue;
+            }
+            clip.set_start(s);
+            clip.set_duration(e - s);
             if layer.add_clip(&clip).is_err() {
                 continue;
             }
@@ -461,16 +507,29 @@ impl Engine {
                 let clip = self.open(&uri)?;
                 clip.set_supported_formats(formats);
                 let speed = c.speed();
-                clip.set_inpoint(ns(c.inpoint));
-                clip.set_start(ns(c.start));
+                let (start, length) = if formats.contains(ges::TrackType::VIDEO) {
+                    let s = on_frame(c.start, self.fps);
+                    let e = on_frame(c.end(), self.fps).max(s + gst::ClockTime::from_nseconds(1));
+                    (s, e - s)
+                } else {
+                    (ns(c.start), ns(c.end()).saturating_sub(ns(c.start)))
+                };
+                // Moved onto a frame, it starts that much further into the file.
+                clip.set_inpoint(ns(c.inpoint + (secs(start) - c.start) * speed));
+                clip.set_start(start);
                 // Shorter than either speed needs; the real length is set
                 // once the speed effect is on (GES checks it against the file).
-                clip.set_duration(ns(if speed == 1.0 {
-                    c.duration
+                clip.set_duration(if speed < 1.0 {
+                    ns(secs(length) * speed)
                 } else {
-                    c.duration.min(c.duration * speed)
-                }));
+                    length
+                });
                 layer.add_clip(&clip).map_err(|e| e.to_string())?;
+                // A hair past the file's end is allowed: the last picture
+                // holds. Refused, the scene would stop short and flash black.
+                if let Some(m) = clip.max_duration() {
+                    clip.set_max_duration(Some(m + gst::ClockTime::from_mseconds(100)));
+                }
                 if speed != 1.0 {
                     if formats.contains(ges::TrackType::VIDEO) {
                         let fx = crate::speedelement::effect(speed)?;
@@ -484,7 +543,7 @@ impl Engine {
                         set_child(&fx, "tempo", (speed as f32).to_value())?;
                     }
                     // The file may be a hair shorter than its header says.
-                    if !clip.set_duration(ns(c.duration)) {
+                    if !clip.set_duration(length) {
                         let limit = clip.duration_limit();
                         clip.set_duration(limit);
                     }
@@ -514,8 +573,9 @@ impl Engine {
                 let clip = self.open(&uri)?;
                 clip.set_supported_formats(ges::TrackType::VIDEO);
                 // Stills have no source time: inpoint must be 0.
-                clip.set_start(ns(c.start));
-                clip.set_duration(ns(c.duration));
+                let s = on_frame(c.start, self.fps);
+                clip.set_start(s);
+                clip.set_duration(on_frame(c.end(), self.fps).saturating_sub(s));
                 layer.add_clip(&clip).map_err(|e| e.to_string())?;
                 // Pictures fit inside the frame (bars), unless told to fill.
                 self.picture(
@@ -535,8 +595,9 @@ impl Engine {
                     return Ok(());
                 }
                 let clip = ges::TitleClip::new().ok_or("GES title clips unavailable")?;
-                clip.set_start(ns(c.start));
-                clip.set_duration(ns(c.duration));
+                let s = on_frame(c.start, self.fps);
+                clip.set_start(s);
+                clip.set_duration(on_frame(c.end(), self.fps).saturating_sub(s));
                 layer.add_clip(&clip).map_err(|e| e.to_string())?;
                 let h = frame.out_h;
                 let _ = clip.set_child_property("text", plain(&spec.text).to_value());
@@ -1022,6 +1083,11 @@ fn configure_encoder(el: &gst::Element, plan: &Plan) {
         }
     };
     let gop = "48";
+    // Every key frame a full one (IDR). Left alone, x264 and x265 answer
+    // two cuts close together with an I-frame that later pictures reach
+    // back across; the file's index then lists it as a place to jump to,
+    // and a player that does shows grey rubbish.
+    let clean = "min-keyint=1";
     if name == plan.video_factory.as_str() {
         match (name.as_str(), plan.video_kbps, plan.constant_quality) {
             ("nvh264enc" | "nvh265enc", Some(k), _) => {
@@ -1057,21 +1123,28 @@ fn configure_encoder(el: &gst::Element, plan: &Plan) {
                 if plan.extension == "m2ts" {
                     set(
                         "option-string",
-                        "bluray-compat=1:level=4.1:vbv-maxrate=40000:vbv-bufsize=30000:slices=4",
+                        &format!("{clean}:bluray-compat=1:level=4.1:vbv-maxrate=40000:vbv-bufsize=30000:slices=4"),
                     );
+                } else {
+                    set("option-string", clean);
                 }
             }
             ("x264enc", None, Some(q)) => {
                 set("pass", "quant");
                 set("quantizer", &q.to_string());
                 set("speed-preset", "slow");
+                set("key-int-max", gop);
+                set("option-string", clean);
             }
             ("x265enc", Some(k), _) => {
                 set("bitrate", &k.to_string());
+                set("key-int-max", gop);
+                set("option-string", &format!("{clean}:open-gop=0"));
                 set("speed-preset", "slow");
             }
             ("x265enc", None, Some(q)) => {
-                set("option-string", &format!("crf={q}"));
+                set("key-int-max", gop);
+                set("option-string", &format!("crf={q}:{clean}:open-gop=0"));
                 set("speed-preset", "slow");
             }
             ("vah264enc" | "vah265enc", Some(k), _) => {
@@ -1194,6 +1267,10 @@ pub fn encoding_profile(plan: &Plan) -> gst_pbutils::EncodingProfile {
     let video = gst_pbutils::EncodingVideoProfile::builder(&caps(&plan.video_caps))
         .preset_name(&plan.video_factory)
         .presence(0)
+        // The timeline already runs at the film's frame rate. Encodebin's
+        // own videorate holds a frame back and loses it when the picture's
+        // format changes between clips: a cut one frame early.
+        .variable_framerate(true)
         .build();
     gst_pbutils::EncodingContainerProfile::builder(&caps(&plan.container_caps))
         .name("phosphor-film")

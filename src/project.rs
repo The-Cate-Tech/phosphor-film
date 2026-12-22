@@ -383,7 +383,8 @@ impl Project {
 
     pub fn load(path: &std::path::Path) -> Result<Project, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let p: Project = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let mut p: Project = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        crate::edit::whole_frames(&mut p);
         if p.file_version > FILE_VERSION {
             return Err(format!(
                 "this project was saved by a newer Phosphor Film (file version {})",
