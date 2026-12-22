@@ -46,6 +46,7 @@ pub fn is_image_path(p: &std::path::Path) -> bool {
 }
 
 pub fn to_uri(path: &std::path::Path) -> String {
+    let path = &std::path::absolute(path).unwrap_or(path.to_path_buf());
     gst::glib::filename_to_uri(path, None)
         .map(|u| u.to_string())
         .unwrap_or_else(|_| format!("file://{}", path.display()))
@@ -141,7 +142,16 @@ pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
         .discover_uri(&uri)
         .map_err(|e| format!("can't read {}: {e}", path.display()))?;
     let mut tag_text = String::new();
+    let mut turned = false;
     let mut collect = |tl: &gst::TagList| {
+        // Phones record sideways and add "turn me" to the file. GStreamer
+        // turns the picture, so the size we go by has to turn too.
+        if let Some(o) = tl.get::<gst::tags::ImageOrientation>() {
+            turned = matches!(
+                o.get(),
+                "rotate-90" | "rotate-270" | "flip-rotate-90" | "flip-rotate-270"
+            );
+        }
         for (name, value) in tl.iter() {
             if name.contains("comment") || name == "description" {
                 if let Ok(t) = value.get::<String>() {
@@ -195,9 +205,13 @@ pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
         } else {
             1.0
         };
+        let (mut width, mut height) = (vs.width(), vs.height());
+        if turned {
+            std::mem::swap(&mut width, &mut height);
+        }
         m.video = Some(VideoInfo {
-            width: vs.width(),
-            height: vs.height(),
+            width,
+            height,
             fps,
             caps,
             depth,
@@ -251,7 +265,7 @@ impl Still {
 pub fn frame_at(path: &std::path::Path, t: f64, max_w: u32) -> Result<Still, String> {
     use gst::prelude::*;
     let p = gst::parse::launch(
-        "uridecodebin name=d ! videoconvert ! videoscale ! capsfilter name=c ! appsink name=s sync=false max-buffers=1",
+        "uridecodebin name=d ! videoconvert ! videoflip video-direction=auto ! videoscale ! capsfilter name=c ! appsink name=s sync=false max-buffers=1",
     )
     .map_err(|e| e.to_string())?
     .downcast::<gst::Pipeline>()

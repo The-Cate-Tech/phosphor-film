@@ -480,3 +480,26 @@ fn dubbing_music_and_voice_removal() {
     assert!(level(&out, 1.0, 5.0) < 0.07, "{}", level(&out, 1.0, 5.0));
     let _ = id;
 }
+
+/// A phone clip: stored sideways with a "turn me" tag. Upright it is blue
+/// on top and red below.
+#[test]
+fn phone_clips_stand_up_and_crop_the_right_side() {
+    if !ready() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/phone.mp4");
+    let i = media::probe(&f).unwrap().video.unwrap();
+    assert_eq!((i.width, i.height), (90, 160));
+    let mut p = film(180, 320);
+    let id = put(&mut p, TrackRef::Video, clip(&f), 0.0);
+    let out = export(&p, d.path());
+    expect(&out, 1.0, 0.5, 0.25, BLUE);
+    expect(&out, 1.0, 0.5, 0.75, RED);
+    expect(&out, 1.0, 0.03, 0.75, RED);
+    p.find_mut(id).unwrap().1.fx.crop = [0.0, 0.5, 0.0, 0.0];
+    let out = export(&p, d.path());
+    expect(&out, 1.0, 0.5, 0.25, RED);
+    expect(&out, 1.0, 0.5, 0.75, RED);
+}

@@ -103,6 +103,84 @@ pub struct TitleSpec {
     pub halign: HAlign,
     pub valign: VAlign,
     pub animation: Animation,
+    /// A dark box behind the words (name labels).
+    pub boxed: bool,
+}
+
+/// Ready-made texts for the Text panel: (name, what it's for, spec, over the
+/// picture?, seconds).
+pub fn templates() -> Vec<(&'static str, &'static str, TitleSpec, bool, f64)> {
+    let clear = 0x0000_0000;
+    vec![
+        (
+            "Opening title",
+            "Big words on black before the film",
+            TitleSpec {
+                text: "My film".into(),
+                size: 0.12,
+                ..Default::default()
+            },
+            false,
+            4.0,
+        ),
+        (
+            "Title over the picture",
+            "Big words on top of your footage",
+            TitleSpec {
+                text: "My film".into(),
+                size: 0.12,
+                background: clear,
+                ..Default::default()
+            },
+            true,
+            4.0,
+        ),
+        (
+            "Name label",
+            "Who's talking, bottom left",
+            TitleSpec {
+                text: "Name\nWhat they do".into(),
+                size: 0.045,
+                halign: HAlign::Left,
+                valign: VAlign::Bottom,
+                background: clear,
+                animation: Animation::Rise,
+                boxed: true,
+                ..Default::default()
+            },
+            true,
+            5.0,
+        ),
+        (
+            "Words on screen",
+            "A line in the middle of the picture",
+            TitleSpec {
+                text: "Say something".into(),
+                size: 0.07,
+                background: clear,
+                ..Default::default()
+            },
+            true,
+            3.0,
+        ),
+        (
+            "Credits on black",
+            "Names rolling up the screen",
+            TitleSpec::credits("Directed by\nYour Name\n\nMade with\nPhosphor Film"),
+            false,
+            12.0,
+        ),
+        (
+            "Credits over the picture",
+            "Names rolling over the last scene",
+            TitleSpec {
+                background: clear,
+                ..TitleSpec::credits("Directed by\nYour Name\n\nMade with\nPhosphor Film")
+            },
+            true,
+            12.0,
+        ),
+    ]
 }
 
 impl Default for TitleSpec {
@@ -119,6 +197,7 @@ impl Default for TitleSpec {
             halign: HAlign::Center,
             valign: VAlign::Center,
             animation: Animation::Fade,
+            boxed: false,
         }
     }
 }
@@ -158,10 +237,25 @@ impl TitleSpec {
         self.text.lines().count().max(1)
     }
 
+    /// How far credits roll, in picture heights.
+    fn travel(&self, tall: f64) -> f64 {
+        1.2 + self.lines() as f64 * self.size * 1.4 / tall.max(0.1)
+    }
+
+    /// Credits speed as heights per second, and back to a length.
+    pub fn credits_speed(&self, duration: f64) -> f64 {
+        self.travel(1.0) / duration.max(0.1)
+    }
+    pub fn credits_length(&self, speed: f64) -> f64 {
+        self.travel(1.0) / speed.max(0.01)
+    }
+
     /// Keyframes for the title's vertical position (GES `ypos`, 0 = top,
     /// 1 = bottom, used with valignment=position) and opacity, as
     /// (seconds from clip start, value) lists.
-    pub fn keyframes(&self, duration: f64) -> Keyframes {
+    /// `tall` = how much taller than the text's yardstick the picture is
+    /// (1 for wide films, 1.78 for 9:16).
+    pub fn keyframes(&self, duration: f64, tall: f64) -> Keyframes {
         let base_y = match self.valign {
             VAlign::Top => 0.1,
             VAlign::Center => 0.5,
@@ -171,7 +265,7 @@ impl TitleSpec {
         let fade = (d / 4.0).min(1.0);
         if self.kind == TitleKind::Credits {
             // Start just below the picture, end with the last line above it.
-            let travel = 1.2 + self.lines() as f64 * self.size * 1.4;
+            let travel = self.travel(tall);
             return Keyframes {
                 ypos: vec![(0.0, 1.1), (d, 1.1 - travel)],
                 alpha: vec![],
@@ -227,14 +321,14 @@ mod tests {
     #[test]
     fn credits_roll_off_the_top() {
         let t = TitleSpec::credits("A\nB\nC\nD\nE\nF\nG\nH");
-        let k = t.keyframes(20.0);
+        let k = t.keyframes(20.0, 1.0);
         assert_eq!(k.ypos.first().unwrap().1, 1.1);
         assert!(k.ypos.last().unwrap().1 < -0.4);
     }
 
     #[test]
     fn fade_is_symmetric() {
-        let k = TitleSpec::default().keyframes(6.0);
+        let k = TitleSpec::default().keyframes(6.0, 1.0);
         assert_eq!(k.alpha.first().unwrap().1, 0.0);
         assert_eq!(k.alpha.last().unwrap().1, 0.0);
         assert_eq!(k.alpha[1], (1.0, 1.0));

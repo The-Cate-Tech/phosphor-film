@@ -209,6 +209,39 @@ impl Default for Canvas {
     }
 }
 
+/// Film shapes by name. Sizes are working sizes; the export picks its own.
+pub const SHAPES: &[(&str, u32, u32)] = &[
+    ("Widescreen 16:9 (YouTube, TV)", 3840, 2160),
+    ("Vertical 9:16 (Shorts, Reels)", 2160, 3840),
+    ("Square 1:1", 2160, 2160),
+    ("Portrait 4:5", 1728, 2160),
+    ("Classic 4:3", 2880, 2160),
+    ("Cinema 1.85:1", 3996, 2160),
+    ("Cinema 2.39:1", 3840, 1606),
+    ("Ultrawide 21:9", 3840, 1646),
+];
+
+impl Project {
+    /// None = follow the first clip again.
+    pub fn set_shape(&mut self, size: Option<(u32, u32)>) {
+        match size {
+            Some((w, h)) => {
+                self.canvas.width = (w.clamp(64, 8192) / 2) * 2;
+                self.canvas.height = (h.clamp(64, 8192) / 2) * 2;
+                self.canvas_auto = false;
+            }
+            None => {
+                self.canvas_auto = true;
+                crate::anamorphic::follow_canvas(self);
+            }
+        }
+    }
+
+    pub fn is_vertical(&self) -> bool {
+        self.canvas.height > self.canvas.width
+    }
+}
+
 impl Canvas {
     pub fn fps(&self) -> f64 {
         self.fps_num as f64 / self.fps_den as f64
