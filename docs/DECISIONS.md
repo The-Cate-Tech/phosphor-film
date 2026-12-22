@@ -188,5 +188,15 @@ over a clip the film uses, and a film with a missing clip won't export.
 **D40 — Our own icons, built in.** Icon themes drop names and some systems
 have no SVG loader.
 
+**D41 — Scenes fit whole frames.** Two scenes a nanosecond apart draw a black
+frame between them. So scene lengths are rounded down to whole frames
+(`edit::whole_frames`), later items follow, and the engine puts every picture
+on the output's frame grid with GStreamer's own rounding (`on_frame`).
+Encodebin's videorate is off: it lost a frame at some cuts.
+
+**D42 — Every key frame is a full one.** `min-keyint=1` for x264 and x265, a
+key frame at least every 48 frames. Otherwise players jump to places that
+can't be decoded on their own. Costs a little file size.
+
 **D23 — Copyright held by Dennis Walter Godowsky personally; GPL-3.0-or-later;
 names/icon as trademarks** (same as the rest of the suite).

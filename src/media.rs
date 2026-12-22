@@ -253,6 +253,22 @@ pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
     Ok(m)
 }
 
+/// Stop FFmpeg decoders writing straight into the next element's memory.
+///
+/// gst-libav 1.24 (what Rocky 10 has) aborts the whole program when that
+/// memory is laid out for another width, which happens for any picture whose
+/// width isn't a multiple of 16: a 1080x1920 Short, for one. The copy this
+/// costs is small next to the decoding.
+pub fn tame_decoders(pipeline: &impl gst::prelude::IsA<gst::Bin>) {
+    use gst::prelude::*;
+    pipeline.as_ref().connect_deep_element_added(|_, _, e| {
+        let ffmpeg = e.factory().is_some_and(|f| f.name().starts_with("avdec_"));
+        if ffmpeg && e.find_property("direct-rendering").is_some() {
+            e.set_property("direct-rendering", false);
+        }
+    });
+}
+
 /// One frame of a file as RGB, scaled to fit `max_w` (even width).
 pub struct Still {
     pub width: u32,
@@ -279,6 +295,7 @@ pub fn frame_at(path: &std::path::Path, t: f64, max_w: u32) -> Result<Still, Str
     .map_err(|e| e.to_string())?
     .downcast::<gst::Pipeline>()
     .map_err(|_| "not a pipeline".to_string())?;
+    tame_decoders(&p);
     p.by_name("d")
         .ok_or("no decoder")?
         .set_property("uri", to_uri(path));
