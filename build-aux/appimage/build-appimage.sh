@@ -11,9 +11,9 @@
 # the user chose to install (docs/CODECS.md), and the NVIDIA driver's GL and
 # NVDEC/NVENC libraries are always the host's own, matching versions.
 #
-# Run from the repo root on the oldest distro you support (we build on
-# Ubuntu 24.04 / glibc 2.39, so it runs on Rocky 10, Fedora 42+, Debian 13,
-# Arch). Needs: cargo, libges-1.0 (dev package) and curl.
+# Run from the repo root on the oldest distro you support: Rocky 10 (glibc
+# 2.39), through scripts/build-on-rocky.sh, so it also runs on Fedora 42+,
+# Debian 13 and Arch. Needs: cargo, libges-1.0 (dev package) and curl.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
@@ -23,15 +23,26 @@ app=$work/AppDir
 out="dist/Phosphor-Film-$ver-x86_64.AppImage"
 rm -rf "$app" && mkdir -p "$app/usr/bin" "$app/usr/lib/phosphor-film/ges/gstreamer-1.0" dist
 
-cargo build --release --locked
-install -m755 target/release/phosphor-film "$app/usr/bin/"
+# scripts/build-on-rocky.sh passes the binary and GES that the RPM build has
+# just tested; on its own this script builds and uses the system's.
+if [ -z "${FILM_BIN:-}" ]; then
+  cargo build --release --locked
+  FILM_BIN=target/release/phosphor-film
+fi
+install -m755 "$FILM_BIN" "$app/usr/bin/phosphor-film"
 
-# GES from the build machine (only used when the host has none).
-libges=$(ldconfig -p | awk '/libges-1.0.so.0 /{print $NF; exit}')
-plugdir=$(pkg-config --variable=pluginsdir gstreamer-1.0)
+# GES (only used when the host has none).
+if [ -n "${GES_DIR:-}" ]; then
+  libges="$GES_DIR/libges-1.0.so.0"
+  plugdir="$GES_DIR/gstreamer-1.0"
+  gesver=$(awk '/^%global ges_version/{print $3}' build-aux/rpm/phosphor-film.spec)
+else
+  libges=$(ldconfig -p | awk '/libges-1.0.so.0 /{print $NF; exit}')
+  plugdir=$(pkg-config --variable=pluginsdir gstreamer-1.0)
+  gesver=$(pkg-config --modversion gst-editing-services-1.0)
+fi
 cp -L "$libges" "$app/usr/lib/phosphor-film/ges/"
 cp -L "$plugdir/libgstnle.so" "$plugdir/libgstges.so" "$app/usr/lib/phosphor-film/ges/gstreamer-1.0/"
-gesver=$(pkg-config --modversion gst-editing-services-1.0)
 echo "GES $gesver (LGPL-2.1-or-later) from https://gstreamer.freedesktop.org/src/gst-editing-services/" \
   > "$app/usr/lib/phosphor-film/ges/SOURCE.txt"
 

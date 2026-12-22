@@ -6,33 +6,44 @@ A beginner-first video editor for Linux, from the Phosphor suite (Cate-Tech).
 Bare bones on purpose: easy steps, real camera files, GPU preview, and
 nothing ever leaves your machine. First target camera: **Lumix S5II / S5IIX**.
 
-> Status: **0.1.0, first public build.** All tests pass on Rocky Linux 10.3,
-> Fedora 43, Arch and Debian 13 in clean containers (see
-> [docs/TESTING.md](docs/TESTING.md)). Not yet run on a real NVIDIA
-> desktop session; that's the next step.
+> Status: **0.2.0.** Built and tested on Rocky Linux 10.3, the reference
+> system; what that covers is in [docs/TESTING.md](docs/TESTING.md). Not yet
+> run on a real NVIDIA desktop: that's the next step.
 
 ## What it does
 
 | | |
 |---|---|
-| **Edit** | Drag files onto the timeline. Drag across it to pick a range, then Cut, Copy, Paste (at the playhead) or Delete. Edits act on every track so sound stays in sync; "Only this track" leaves a gap instead. Undo/redo. |
-| **Scrub** | Click or drag the ruler. Preview runs through the GPU (GStreamer GL sink, NVDEC decode where the card supports the format). |
-| **Sound** | Camera sound plus up to 4 extra tracks. **Sync to camera sound** finds the clap (or any sharp sound) in both and lines them up, with a confidence score. |
-| **Look** | .cube and .lut files (e.g. Panasonic V-Log → V-709), LUT strength, white balance (temperature, tint), brightness, shadows, highlights. Runs on the GPU, CPU fallback. |
-| **Anamorphic** | Desqueeze for Full frame and Super 35 footage and lenses, any factor 1.01–3.00×, crop to 2.39/2.40/1.85…, trim dark corners, save odd lenses as "My lenses". The film takes the desqueezed shape by itself, 4:3/open-gate clips prompt for the lens, and exports can keep the recorded pixels with an aspect flag. |
-| **Pictures** | Right-click → *Add clip/image…*: a gap opens and the picture fills it. Drag its glowing right edge to make it show longer. Drag-and-drop works too. |
-| **Titles** | Title cards and rolling credits in any installed font, colours, alignment, animations (fade, rise, drift, drop). |
-| **Capture** | Record from an HDMI capture card with sound; the picture is desqueezed live and the take lands on the timeline ready to edit. [docs/CAPTURE.md](docs/CAPTURE.md) |
-| **Narration** | Press record: Film plays and records your mic, with a live meter and waveform under the audio tracks. The take lands on the Narration track where it started. |
-| **Export** | *Blu-ray player ready* (1080p H.264, AC-3, ≤40 Mbit/s, sized for BD-25/50/100), *Blu-ray archive* (full-res HEVC 10-bit filling the disc), *Jellyfin* (HEVC 10-bit or H.264, constant quality). NVENC when available. |
-| **Phosphor link** | Off by default. When on, Phosphor or a local GGUF model can send simple JSON commands ("cut 10 to 14", "animate the title"). [docs/COMMANDS.md](docs/COMMANDS.md) |
+| **Edit** | Drag files onto the timeline. Trim either end of a clip, drag scenes into a new order, or drag across the timeline to pick a stretch and cut, copy, delete, slow down, dub or export just that. Undo/redo. Your project saves itself, and comes back after a crash. |
+| **Speed** | 10% to 800%, for a clip or a highlighted stretch. Sound keeps its pitch. |
+| **Text** | Opening titles, name labels, words on screen, rolling credits. Click one or drag it on. Any installed font, colours, animations. |
+| **Captions** | A speech model on your computer writes them; you correct them. Draw them on the picture, save a `.srt`, or both. [docs/LOCAL-AI.md](docs/LOCAL-AI.md) |
+| **Effects** | Black and white, sepia, vintage, cinema, VHS, grain, blur, dark corners, flash, slow zooms, pulse, shake. |
+| **Transitions** | Crossfade, dip to black, slides, push, zoom. |
+| **Green screen** | One button finds the green or blue. Put a picture, a looping video or a blurred copy behind. |
+| **Overlays** | Picture-in-picture, logos and labels on two tracks over the film. |
+| **Shape** | One button turns the film into a vertical Short. Also square, 4:5, 4:3, scope. |
+| **Sound** | Camera sound plus 4 tracks. **Clap sync** for separate recorders. Music and effects folders, ten built-in effects, volume to 200%, fades, dubbing over a stretch, narration with a live meter. |
+| **Look** | .cube/.lut files (V-Log → V-709), white balance, brightness, shadows, highlights, contrast, colour strength. On the GPU, CPU fallback. |
+| **Anamorphic** | Desqueeze for full frame and Super 35, any factor 1.01–3.00×, Sirui lenses by name, live desqueeze from a capture card, exports that keep the recorded pixels. [docs/DESQUEEZE.md](docs/DESQUEEZE.md) |
+| **Photos** | JPEG, PNG, TIFF, WebP, and RAW (RW2, ARW, CR2, CR3, RAF, NEF…) through the full-size picture the camera stores inside. |
+| **Silver Screen Export** | MP4 for YouTube and X, Jellyfin, Blu-ray, AVI, GIF, or sound only. 480p to 6K, several sizes in one go. [docs/EXPORT.md](docs/EXPORT.md) |
+| **Assistant** | Load a GGUF model and say what you want changed. It proposes, you press Apply. [docs/LOCAL-AI.md](docs/LOCAL-AI.md) |
+| **Phosphor link** | Off by default. Lets Phosphor send simple JSON commands. [docs/COMMANDS.md](docs/COMMANDS.md) |
 
 ## Install
 
+**Rocky Linux / RHEL 10 (recommended):** download the RPM from Releases, then:
+
+```
+sudo dnf install ./phosphor-film-0.2.0-1.el10.x86_64.rpm
+```
+
+It brings everything Film needs except codecs.
+
 **AppImage** (Releases): download, `chmod +x`, run. Uses your system's GTK 4,
-libadwaita and GStreamer, so codecs are whatever you chose to install.
-On Rocky/RHEL 10 run `scripts/build-ges.sh` once first (EL10 doesn't package
-GStreamer Editing Services). Details: [docs/BUILDING.md](docs/BUILDING.md).
+libadwaita and GStreamer. Tested on Rocky 10 for this version; Debian and
+Arch passes are on the [roadmap](docs/ROADMAP.md).
 
 **Flatpak** (Releases, `phosphor-film.flatpak`): `flatpak install --user phosphor-film.flatpak`.
 
@@ -52,7 +63,7 @@ never runs them for you. Why: [docs/CODECS.md](docs/CODECS.md).
 phosphor-film [project.pfilm | clip.MOV]
 phosphor-film --check-codecs
 phosphor-film --selftest
-phosphor-film --export film.pfilm jellyfin-hevc film.mkv
+phosphor-film --export film.pfilm mp4 film.mp4 1080p
 phosphor-film --list-commands
 phosphor-film --cmd '{"cmd":"status"}'
 ```
@@ -68,6 +79,7 @@ phosphor-film --cmd '{"cmd":"status"}'
 | [CAPTURE](docs/CAPTURE.md) | Recording from a capture card |
 | [AUDIO-SYNC](docs/AUDIO-SYNC.md) | How the clap finder works |
 | [EXPORT](docs/EXPORT.md) | Every number behind the presets |
+| [LOCAL-AI](docs/LOCAL-AI.md) | Captions and the assistant: engines, models, limits |
 | [COMMANDS](docs/COMMANDS.md) | The Phosphor / GGUF command bus |
 | [BUILDING](docs/BUILDING.md) | Build, package, release |
 | [TESTING](docs/TESTING.md) | What's tested, where, and the manual checklist |

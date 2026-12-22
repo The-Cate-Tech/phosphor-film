@@ -1,5 +1,8 @@
 # Testing
 
+@@NEW@@
+# 0.1 record
+
 ## Automated (2026-12-19)
 
 | Suite | What | Count |

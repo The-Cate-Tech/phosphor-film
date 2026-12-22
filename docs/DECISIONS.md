@@ -106,7 +106,8 @@ here; fine for H.264/HEVC delivery, can band on heavy V-Log pushes.
 16-bit processing is roadmap item 0.2 #1.
 
 **D22 — Nothing leaves the machine.** No telemetry, no update checks, no
-accounts, no network code apart from the local socket.
+accounts, no network code apart from the local socket (and, from 0.2, the
+language engine on 127.0.0.1: D36).
 
 ## 0.1.1 (2026-12-20)
 
@@ -137,6 +138,55 @@ the GPU paintable), not a GStreamer scaler: free, and lens changes are instant.
 
 **D30 — Captures are Matroska + FLAC**: survives interruption; lossless,
 patent-free sound.
+
+## 0.2.0 (2026-12-22)
+
+**D31 — Every scene edit moves the film; nothing else does.** Trimming or
+deleting on the Video track ripples every track. Sounds, labels and overlays
+never push or cut the film: they take a free lane, else the next free spot.
+
+**D32 — Transitions are overlaps.** Two scenes joined by a transition overlap
+on the timeline and the film gets shorter by that much, never by more than
+half of either scene. Each newcomer plays on a layer above the last.
+
+**D33 — One yardstick for frame rate and size.** The film takes its shape and
+frame rate from the first clip. Exports default to that rate and to 1080p
+MP4. The feature list asked for both 24 and 30 as the default; matching the
+footage never drops or repeats a frame, and both are one click away.
+
+**D34 — Our own speed element.** GStreamer's `videorate` misplaces frames
+when a clip starts partway into its file, so slow motion on a trimmed clip
+showed the wrong footage. `phosphorspeed` only rescales time stamps.
+
+**D35 — RAW stills use the picture inside the file.** The S5II, S5IIX and
+S1II store a full-size JPEG in every RW2, with the camera's colour. No RAW
+decoder to carry, and Phosphor Photo exists for developing RAWs.
+
+**D36 — Models propose, people apply.** The assistant can only suggest
+commands from a fixed list, with clips that exist, and each is tried on a
+copy first. It can't open, save, export or read files. Speech and chat run
+on this computer with engines Phosphor (or you) installed; Film downloads
+nothing and talks only to its own engine on 127.0.0.1, behind a random key.
+
+**D37 — A new pipeline for every edit.** 0.1 changed the running one. GES
+isn't safe that way: decoder threads walk lists being changed, freed clips
+play for a moment on restart, and asking it for a new file runs the whole
+app's event loop inside the call. Now files are opened ahead of time, the
+old pipeline is shut down, and a clip's look is built only when it plays
+(`phosphorlook`). An edit to a 60-scene film went from 3 s to 0.3 s on two
+cores. A one-line patch to gst-plugin-gtk4 (third_party/) removes the last
+freeze.
+
+**D38 — The RPM carries a private GES.** Enterprise Linux doesn't package it.
+The spec builds the release matching the system's GStreamer into
+`/usr/lib64/phosphor-film`, invisible to other programs and to RPM's
+dependency tables. When Rocky updates GStreamer's minor version, rebuild.
+
+**D39 — Exports are written beside the target and renamed when done**, never
+over a clip the film uses, and a film with a missing clip won't export.
+
+**D40 — Our own icons, built in.** Icon themes drop names and some systems
+have no SVG loader.
 
 **D23 — Copyright held by Dennis Walter Godowsky personally; GPL-3.0-or-later;
 names/icon as trademarks** (same as the rest of the suite).

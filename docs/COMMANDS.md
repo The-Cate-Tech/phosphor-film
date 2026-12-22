@@ -35,19 +35,30 @@ in a model's prompt.
 | `paste` | `at` | paste the clipboard, pushing later material right |
 | `split` | `t` | split every track at t |
 | `set_duration` | `id`, `seconds` | stretch a picture/title, or shorten any clip |
-| `grade` | `id`, `temperature`?, `tint`?, `brightness`?, `shadows`?, `highlights`? | |
+| `grade` | `id`, `temperature`?, `tint`?, `brightness`?, `shadows`?, `highlights`?, `contrast`?, `saturation`?, `style`? | style: `none`, `black_white`, `sepia`, `vintage`, `cinema`, `cold` |
+| `speed` | `id`, or `a` and `b`; `speed` | 0.1 to 8, for a clip or a stretch |
+| `transition` | `id`, `kind` (null removes), `seconds`? | `crossfade`, `dip_black`, `slide_left`, `slide_up`, `push`, `zoom` |
+| `fx` | `id`, `set` | any of `fade_in`, `fade_out`, `sound_fade_in`, `sound_fade_out`, `crop`, `rotate`, `flip_h`, `flip_v`, `zoom`, `pos`, `fill`, `opacity`, `motion`, `spatial`, `remove_voice`, `background` |
+| `volume` | `id`, `volume`?, `muted`? | 0 to 2 |
+| `green_screen` | `id`, `on`? | finds the screen's colour itself |
+| `move_scene` / `close_gaps` | `id`, `to` / none | |
+| `shape` | `width`, `height`, or neither | neither = follow the footage |
+| `caption.add` / `caption.clear` | `start`, `end`, `text` / none | |
 | `lut` | `id`, `path` (null removes), `strength`? | |
 | `desqueeze` | `id`, `factor`, `lens_coverage`?, `footage_area`?, `crop_to_aspect`? | coverage: `"FullFrame"` / `"Super35"` |
 | `desqueeze_all` | `factor`, `lens_coverage`?, `footage_area`? | same desqueeze on every video clip, and make it the project lens |
 | `sync_audio` | `reference`, `other` | clap-sync `other` to the camera clip |
-| `title.add` | `text`, `kind`?, `font`?, `at`?, `seconds`?, `animation`? | kind `"Card"`/`"Credits"`; returns `id` |
+| `title.add` | `text`, `kind`?, `font`?, `at`?, `seconds`?, `animation`?, `over`? | `over` puts it on the picture; kind `"Card"`/`"Credits"`; returns `id` |
 | `title.edit` | `id`, `text`?, `font`?, `size`? | |
 | `title.animate` | `id`, `animation` | `none`, `fade`, `rise`, `drift`, `drop` |
-| `export` | `path`, `preset`, `keep_pixels`? | `{"preset":"jellyfin","hevc":true}`, `{"preset":"blu_ray_player","disc":"bd50"}`, `{"preset":"blu_ray_archive","disc":"bd25"}` |
+| `export` | `path`, `preset`, `size`?, `fps`?, `srt`?, `keep_pixels`? | `{"preset":"web"}`, `{"preset":"gif"}`, `{"preset":"sound","format":"flac"}`, `{"preset":"jellyfin","hevc":true}`, `{"preset":"blu_ray_player","disc":"bd50"}`, `{"preset":"blu_ray_archive","disc":"bd25"}` |
 | `save` / `open` | `path` | |
 | `undo` | | |
 
-## How Phosphor will use it (roadmap 0.4)
+The same commands drive Film's own assistant (docs/LOCAL-AI.md), which may
+propose edits only: nothing that opens, saves, exports or plays.
+
+## How Phosphor will use it (roadmap)
 1. Phosphor sends `list_commands` once and keeps the catalogue.
 2. The user says "make the title rise in and cut the first three seconds".
 3. The model, constrained to this JSON (a grammar generated from the

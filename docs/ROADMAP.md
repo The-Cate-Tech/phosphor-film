@@ -1,57 +1,53 @@
 # Roadmap
 
-Phosphor Film grows in small, finished steps. Each version keeps the
-beginner path untouched; new power goes behind "More" panels, never in the
-way. The end goal: a complete editor that Phosphor (or a local GGUF model)
-can drive by voice, without the user ever needing a tutorial.
+Film grows in small, finished steps. Each version keeps the beginner path
+untouched. The end goal: a complete editor that Phosphor or a local model can
+drive by voice, without anyone needing a tutorial.
 
-## 0.1 — bare bones (this release)
-Timeline with GPU scrubbing · cut/copy/paste/delete with ripple · 4 audio
-tracks + narration · clap sync · LUT (.cube/.lut) + WB/brightness/shadows/
-highlights · anamorphic desqueeze (FF/S35, any factor, My lenses) · pictures
-with stretch · titles and credits with animations · narration recording ·
-Blu-ray and Jellyfin export · Phosphor command socket.
+Rocky Linux / RHEL 10 and newer is the reference system: every version is
+built and tested there first. Other distributions follow.
 
-## 0.1.1 — anamorphic, seamless (this release)
-Film follows the first clip's desqueezed shape · project lens · lens question
-on import · use on all clips like this · lens tag in files · As recorded
-A/B · frame lines · keep-recorded-pixels export · capture card recording with
-live desqueeze · fix: export encoder settings now applied.
+## Done
+- **0.1** Timeline, clap sync, LUTs, desqueeze, titles, narration, Blu-ray and Jellyfin export.
+- **0.1.1** Seamless anamorphic, capture card with live desqueeze.
+- **0.2** The beginner toolbox: speed, transitions, effects, green screen, overlays, captions, assistant, shapes, exports, RPM.
 
-## 0.2 — trust the picture
-1. **16-bit processing** end to end (V-Log grades without banding), 10-bit HEVC export from a 10-bit pipeline.
-2. **Proxies**: use the S5II's own proxy files automatically; make proxies for 6K ALL-I 4:2:2 (which no NVIDIA card before RTX 50 decodes in hardware).
-3. **Split 4-channel XLR audio** onto separate tracks.
-4. Trim handles on every clip (drag either edge), slip, and moving clips by dragging.
-5. Read the S5II's own anamorphic metadata, if it writes any (being checked with exiftool on real clips).
-6. Capture: multiple cards at once, timecode, and a "record and edit" mode that grows the clip on the timeline while recording.
-7. Pre-LUT exposure and white balance (log-space) as an "Advanced" switch.
-6. Real-machine test pass on Petra (RTX 4070 Ti Super), Layla's box (2× RTX 4060) and the travel laptop.
+## 0.2.x: real machines, other distributions
+1. **Petra pass** (RTX 4070 Ti Super): the manual list in [TESTING](TESTING.md), with real S5II/S5IIX footage, NVDEC, NVENC and a microphone.
+2. **Debian 13 test pass**: AppImage, then a `.deb` in the style of the RPM. Debian has its own GES package.
+3. **Arch test pass**: AppImage against rolling GStreamer, then a PKGBUILD.
+4. **Fedora test pass**: the same RPM spec against Fedora's own GES.
+5. Flatpak rebuilt for 0.2.
 
-## 0.3 — colour, step two
-Curves, lift/gamma/gain wheels, saturation, scopes (waveform, vectorscope),
-`.vlt`/`.3dl` LUTs, more log profiles (after V-Log is proven, as with
-Phosphor Photo), copy/paste grades, before/after split.
+"Test pass" means `scripts/test-distros.sh`, the manual list, and one
+finished film exported on that system.
 
-## 0.4 — Phosphor in the loop
-1. **Natural language → commands**: Phosphor (or a bundled GGUF plug-in via llama.cpp) turns "cut the bit where I cough" into command-bus JSON, constrained by a grammar generated from `list_commands`.
-2. Title animation by description: "make the letters drop in one at a time" → per-character keyframes.
-3. Transcript-aware editing: Whisper (already in Phosphor) gives words with times; delete words to delete video.
-4. Phosphor Link: control playback and export from the phone over Tailscale (through Phosphor, never a direct network listener).
+## 0.3: trust the picture
+1. **16-bit processing** end to end, so heavy V-Log grades don't band. 0.2 works in 8-bit.
+2. **Proxies** for 6K ALL-I 4:2:2, including the S5II's own.
+3. **Split 4-channel XLR sound** onto separate tracks.
+4. Curves, colour wheels, scopes, log-space exposure.
+5. Close-focus squeeze correction for lenses whose factor drifts (e.g. Venus).
 
-## 0.5 — finishing
-Transitions (dissolve, dip to black), audio fades and ducking under
-narration, loudness normalisation (EBU R128), Phosphor Mic's voice cleanup
-on the narration track, subtitles (SRT import/export, burn-in).
+## 0.4: your channel
+1. **Brand kit**: logo, colours, fonts, opening and closing screens, used from one place.
+2. **Project templates**, yours and a few of ours.
+3. More animation: per-letter titles, spin, keyframes you can see and drag.
+4. Background blur and replacement **without** a green screen (needs a local segmentation model).
+5. **AI voice isolation** for dubbing. 0.2 removes what's equal in both speakers, which only works on some recordings.
+6. Ducking under narration, loudness matching, Phosphor Mic's clean-up for sound already recorded.
 
-## 0.6 — delivery
-Playable Blu-ray authoring (BDMV with menus) handed to **Phosphor Burn**,
-chapter markers, YouTube/Vimeo-ready preset, HDR (HLG/PQ) export, AV1.
+## 0.5: Phosphor in the loop
+1. Talk instead of type, through Phosphor.
+2. Edit by transcript: delete the words, the video goes too.
+3. Phosphor React recordings open as a ready-made project.
+4. Phone and USB cameras as live sources.
+5. Hand finished films to the NAS or Jellyfin library.
 
 ## Later
-Multi-cam sync and switching, BRAW and ProRes RAW as opt-in plugins (vendor
-SDKs the user downloads, with licence notices; never bundled), Windows
-build, Flathub submission once the whole suite is ready.
+Playable Blu-ray menus with Phosphor Burn, chapters, HDR, AV1, multi-cam,
+BRAW and ProRes RAW as opt-in plugins (vendor SDKs the user downloads),
+Flathub.
 
 ## Will not do
 Telemetry, accounts, cloud storage, bundled patented codecs.

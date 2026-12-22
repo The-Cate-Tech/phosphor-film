@@ -26,7 +26,7 @@ cp -r data/icons/hicolor ~/.local/share/icons/
 
 ## Tests
 ```
-cargo test                       # 61 unit + 3 end-to-end (needs an H.264 encoder)
+cargo test                       # everything; suites needing an H.264 encoder skip without one
 DISPLAY=:0 cargo test gpu        # GPU grade vs CPU grade (needs OpenGL)
 cargo build --release && cargo test --release --no-run && scripts/test-distros.sh
 ```
@@ -34,11 +34,23 @@ cargo build --release && cargo test --release --no-run && scripts/test-distros.s
 Rocky 10, Fedora, Arch and Debian containers with each distro's own
 libraries, plus a GUI start-up check (Xvfb, or Weston headless on EL10).
 
+## RPM and AppImage, on Rocky 10
+```
+scripts/build-on-rocky.sh
+```
+Installs the build dependencies, vendors the crates, checks GES against its
+published SHA-256, builds the RPM offline with every test in `%check`, then
+makes the AppImage from the binary that was just tested. Files land in
+`dist/`. `rpmbuild --rebuild` on the `.src.rpm` works too.
+
+The spec pins `ges_version` to Rocky's GStreamer (1.26.7) and stops if they
+drift apart.
+
 ## AppImage
 ```
 build-aux/appimage/build-appimage.sh      # → dist/Phosphor-Film-<ver>-x86_64.AppImage
 ```
-Built on Ubuntu 24.04 (glibc 2.39). Bundles GES only; uses the host's GTK,
+Built on Rocky 10 (glibc 2.39). Bundles GES only; uses the host's GTK,
 libadwaita, GStreamer and codecs (docs/DECISIONS.md D14).
 
 ### Run the AppImage

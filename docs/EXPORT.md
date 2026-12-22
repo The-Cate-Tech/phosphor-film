@@ -1,11 +1,25 @@
-# Export
+# Silver Screen Export
 
 | Preset | Video | Audio | File | Use |
 |---|---|---|---|---|
+| YouTube, X and most things | H.264 4:2:0, constant quality 19 | AAC 256k | `.mp4`, index first | The default: 1080p, the footage's own frame rate |
+| AVI | H.264 | MP3 256k, else PCM | `.avi` | Older software |
+| Short GIF | ≤ 480 px, 12.5 fps, ≤ 20 s | none | `.gif` | Loops |
+| Sound only | none | WAV 24-bit, FLAC, MP3 320k, M4A 256k, Opus 192k | | |
 | Blu-ray player ready | 1920×1080 H.264 High@4.1, VBR, ≤ 40 Mbit/s | AC-3 640 kbit/s | `.m2ts` | Plays on Blu-ray players once authored |
 | Blu-ray archive | full res (≤ 8192 wide) HEVC 10-bit, sized to fill the disc, ≤ 150 Mbit/s | AAC 256k (or Opus 192k) | `.mkv` | Best quality on a data disc (M-DISC) |
 | Jellyfin (HEVC) | full res HEVC 10-bit, constant quality 22 | AAC 256k / Opus | `.mkv` | Small, high quality, modern TVs |
 | Jellyfin (H.264) | ≤ 4096 wide H.264, constant quality 20 | AAC 256k / Opus | `.mkv` | Older TVs and browsers |
+
+## Sizes
+480p, 720p, 1080p, 1440p, 4K (3840×2160) and 6K (6144×3456), in the film's
+own shape, counted the way YouTube does: scope at 1080p is 1920×804, a Short
+is 1080×1920. H.264 stops at 4096 wide, so pick HEVC for 6K. "Also make it
+in" writes extra sizes in the same go (`film 720p.mp4`).
+
+## Safety
+Files are written as `.name.part` and renamed when finished. Stopping or
+failing leaves nothing behind. Film won't write over a clip the film uses.
 
 ## Fitting a disc
 Usable bytes = nominal capacity × 0.96 (file system, spares, margin):
@@ -43,8 +57,13 @@ The Blu-ray player preset is always 1920×1080 (the format requires it).
 A 2.39:1 film is fitted inside with black bars.
 
 ## From the terminal
-`phosphor-film --export film.pfilm bluray-player-50 film.m2ts`
-Presets: `bluray-player[-25|-50|-100]`, `bluray-archive[-25|-50|-100]`, `jellyfin-hevc`, `jellyfin-h264`.
+`phosphor-film --export film.pfilm PRESET OUTPUT [SIZE] [FPS]`
+
+`phosphor-film --export film.pfilm mp4 film.mp4 1080p 23.976`
+
+Presets: `mp4`, `avi`, `gif`, `wav`, `flac`, `mp3`, `m4a`, `opus`,
+`jellyfin-hevc`, `jellyfin-h264`, `bluray-player[-25|-50|-100]`,
+`bluray-archive[-25|-50|-100]`. Sizes: `480p` to `6k`, or `film`.
 
 ## Not yet
-Authoring a playable Blu-ray (BDMV, menus) is roadmap 0.6, with Phosphor Burn.
+Authoring a playable Blu-ray (BDMV, menus) is on the roadmap, with Phosphor Burn.

@@ -20,9 +20,11 @@
       <li>V-Log friendly: apply .cube and .lut files, plus white balance, brightness, shadows and highlights</li>
       <li>Anamorphic desqueeze for full-frame and Super 35, with any squeeze factor for odd lenses</li>
       <li>Pictures you can stretch to any length, title cards and rolling credits in any installed font</li>
-      <li>Record narration over the film while it plays</li>
+      <li>Slow motion, transitions, effects, green screen, picture-in-picture and vertical Shorts</li>
+      <li>Captions written by a speech model on your own computer</li>
+      <li>Record narration, or dub over a stretch of the film</li>
       <li>Record from an HDMI capture card, desqueezed live</li>
-      <li>Export sized for a Blu-ray disc, or high-quality small files for Jellyfin</li>
+      <li>Export for YouTube, X, Jellyfin and Blu-ray, or as a GIF or sound file</li>
       <li>Optional local link so Phosphor (or a local model) can run simple commands</li>
     </ul>
   </description>
@@ -38,6 +40,11 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.2.0" date="2026-12-22">
+      <description>
+        <p>From bare bones to a full beginner editor: speed changes, transitions, effects, one-button green screen, picture-in-picture, captions written by a speech model on your own computer, an assistant that proposes edits, Shorts in one click, and Silver Screen Export for YouTube, X, Jellyfin, Blu-ray, GIF and sound. Projects save themselves. Many fixes, including crashes during quick edits.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-20">
       <description>
         <p>Anamorphic made seamless: the film follows your first clip's desqueezed shape, a project lens, a lens question on import, "use on all clips like this", squeezed/desqueezed viewer toggle, frame lines, and exports that keep the recorded pixels with an aspect flag. New: record from an HDMI capture card with live desqueeze. Fixed: export bitrate and quality settings were not being applied.</p>

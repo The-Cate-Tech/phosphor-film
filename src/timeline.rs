@@ -3,14 +3,12 @@
 //! Turning the project into a GStreamer Editing Services (GES) timeline, for
 //! preview and for export.
 //!
-//! The project (`project.rs`) is the truth. After every edit the GES layers
-//! are cleared and rebuilt from it; for beginner-sized projects that takes
-//! milliseconds and it means the preview can never disagree with the saved
-//! file. Layout:
+//! The project (`project.rs`) is the truth. After every edit a new GES
+//! timeline is built from it (see `Engine::rebuild`), so the preview can
+//! never disagree with the saved file. Layers, top first:
 //!
-//!   layer 0  video track clips (camera files with their sound, pictures, titles)
-//!   layer 1..4  audio tracks A1-A4 (sound only)
-//!   layer 5  narration
+//!   captions · overlay 2 · overlay 1 · video (one layer per overlapping
+//!   scene, each with its background below) · audio 1-4 · narration
 //!
 //! Desqueeze is done by placing each clip on the canvas (GES posx/posy/
 //! width/height); the grade is a GES effect wrapping our `phosphorgrade`

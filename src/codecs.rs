@@ -141,6 +141,22 @@ pub const NEEDS: &[Need] = &[
         essential: false,
     },
     Need {
+        id: "speed",
+        title: "Speed changes with sound",
+        why: "Slow motion and fast forward keep voices at their normal pitch.",
+        elements: &["pitch"],
+        licence: Licence::Free,
+        essential: false,
+    },
+    Need {
+        id: "soundfiles",
+        title: "Sound-only exports (FLAC, MP3, Opus)",
+        why: "WAV always works. MP3's patents have expired.",
+        elements: &["flacenc", "lamemp3enc", "opusenc"],
+        licence: Licence::Free,
+        essential: false,
+    },
+    Need {
         id: "record",
         title: "Microphone recording (PipeWire)",
         why: "The narration recorder.",
