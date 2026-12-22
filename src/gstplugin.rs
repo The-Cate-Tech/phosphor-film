@@ -93,6 +93,18 @@ pub fn register() -> Result<(), glib::BoolError> {
         gst::Rank::NONE,
         CpuGrade::static_type(),
     )?;
+    gst::Element::register(
+        None,
+        "phosphorspeed",
+        gst::Rank::NONE,
+        crate::speedelement::Speed::static_type(),
+    )?;
+    gst::Element::register(
+        None,
+        "phosphorfx",
+        gst::Rank::NONE,
+        crate::fxelement::Fx::static_type(),
+    )?;
     gstgtk4::plugin_register_static()?;
     Ok(())
 }
@@ -102,7 +114,7 @@ pub fn grade_bin(gpu: bool) -> &'static str {
     if gpu {
         "glupload ! glcolorconvert ! phosphorgrade ! glcolorconvert ! gldownload"
     } else {
-        "videoconvert ! phosphorgradecpu ! videoconvert"
+        "videoconvert ! video/x-raw,format=RGBA ! phosphorgradecpu"
     }
 }
 
@@ -480,6 +492,7 @@ mod cpu_imp {
                 frame.format(),
                 gst_video::VideoFormat::Bgra | gst_video::VideoFormat::Bgrx
             );
+            let keyed = table.alpha.is_some();
             let width = frame.width() as usize;
             let stride = frame.plane_stride()[0] as usize;
             let data = frame.plane_data_mut(0).map_err(|_| gst::FlowError::Error)?;
@@ -491,10 +504,13 @@ mod cpu_imp {
                         px[1] as f32 / 255.0,
                         px[bi] as f32 / 255.0,
                     ];
-                    let o = table.apply(rgb);
+                    let o = table.apply_rgba(rgb);
                     px[ri] = (o[0] * 255.0 + 0.5) as u8;
                     px[1] = (o[1] * 255.0 + 0.5) as u8;
                     px[bi] = (o[2] * 255.0 + 0.5) as u8;
+                    if keyed {
+                        px[3] = (px[3] as f32 * o[3] + 0.5) as u8;
+                    }
                 }
             });
             Ok(gst::FlowSuccess::Ok)

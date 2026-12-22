@@ -5,12 +5,15 @@
 
 pub mod anamorphic;
 pub mod audiosync;
+pub mod captions;
 pub mod capture;
 pub mod codecs;
 pub mod commands;
 pub mod desqueeze;
 pub mod edit;
 pub mod export;
+pub mod fx;
+pub mod fxelement;
 pub mod grade;
 pub mod gstplugin;
 pub mod lut;
@@ -18,6 +21,7 @@ pub mod media;
 pub mod narration;
 pub mod project;
 pub mod settings;
+pub mod speedelement;
 pub mod theme;
 pub mod timeline;
 pub mod titles;

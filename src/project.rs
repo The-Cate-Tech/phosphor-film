@@ -5,13 +5,16 @@
 //! round, so every edit is a small, testable function on this struct
 //! (see `edit.rs`) and the command bus can drive the same functions.
 
+use crate::captions::{Caption, CaptionStyle};
 use crate::desqueeze::Desqueeze;
+use crate::fx::ClipFx;
 use crate::grade::GradeParams;
 use crate::titles::TitleSpec;
 use serde::{Deserialize, Serialize};
 
 pub const FILE_VERSION: u32 = 1;
 pub const MAX_AUDIO_TRACKS: usize = 4;
+pub const MAX_OVERLAYS: usize = 2;
 /// Smallest clip length an edit may leave behind (one frame at 120 fps).
 pub const MIN_LEN: f64 = 1.0 / 120.0;
 
@@ -20,6 +23,8 @@ pub enum TrackRef {
     Video,
     Audio(u8),
     Narration,
+    /// Over the main video: labels, logos, picture-in-picture, green screen.
+    Overlay(u8),
 }
 
 impl TrackRef {
@@ -28,6 +33,7 @@ impl TrackRef {
             TrackRef::Video => "Video".into(),
             TrackRef::Audio(i) => format!("Audio {}", i + 1),
             TrackRef::Narration => "Narration".into(),
+            TrackRef::Overlay(i) => format!("Overlay {}", i + 1),
         }
     }
 }
@@ -72,6 +78,8 @@ pub struct Clip {
     pub volume: f64,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default)]
+    pub fx: ClipFx,
 }
 
 fn one() -> f64 {
@@ -102,6 +110,33 @@ impl Clip {
         }
     }
 
+    /// A plain clip: no grade, no effects, normal volume.
+    pub fn new(kind: ClipKind, start: f64, duration: f64) -> Clip {
+        Clip {
+            id: 0,
+            kind,
+            start,
+            inpoint: 0.0,
+            duration,
+            grade: Default::default(),
+            desqueeze: Default::default(),
+            volume: 1.0,
+            muted: false,
+            fx: Default::default(),
+        }
+    }
+
+    /// Playback speed (only files have one).
+    pub fn speed(&self) -> f64 {
+        match self.kind {
+            ClipKind::Media { .. } => self
+                .fx
+                .speed
+                .clamp(crate::fx::MIN_SPEED, crate::fx::MAX_SPEED),
+            _ => 1.0,
+        }
+    }
+
     pub fn is_image(&self) -> bool {
         matches!(self.kind, ClipKind::Image { .. })
     }
@@ -114,7 +149,9 @@ impl Clip {
     /// images and titles can be any length).
     pub fn max_duration(&self) -> f64 {
         match &self.kind {
-            ClipKind::Media { src_duration, .. } => (src_duration - self.inpoint).max(MIN_LEN),
+            ClipKind::Media { src_duration, .. } => {
+                ((src_duration - self.inpoint) / self.speed()).max(MIN_LEN)
+            }
             _ => f64::INFINITY,
         }
     }
@@ -203,7 +240,19 @@ pub struct Project {
     pub video: Track,
     pub audio: Vec<Track>,
     pub narration: Track,
+    #[serde(default = "overlays")]
+    pub overlay: Vec<Track>,
+    #[serde(default)]
+    pub captions: Vec<Caption>,
+    #[serde(default)]
+    pub caption_style: CaptionStyle,
     next_id: u64,
+}
+
+fn overlays() -> Vec<Track> {
+    (0..MAX_OVERLAYS)
+        .map(|i| Track::new(&format!("Overlay {}", i + 1)))
+        .collect()
 }
 
 fn yes() -> bool {
@@ -223,6 +272,9 @@ impl Default for Project {
                 .map(|i| Track::new(&format!("Audio {}", i + 1)))
                 .collect(),
             narration: Track::new("Narration"),
+            overlay: overlays(),
+            captions: Vec::new(),
+            caption_style: CaptionStyle::default(),
             next_id: 1,
         }
     }
@@ -240,6 +292,7 @@ impl Project {
             TrackRef::Video => &self.video,
             TrackRef::Audio(i) => &self.audio[i as usize],
             TrackRef::Narration => &self.narration,
+            TrackRef::Overlay(i) => &self.overlay[i as usize],
         }
     }
 
@@ -248,11 +301,17 @@ impl Project {
             TrackRef::Video => &mut self.video,
             TrackRef::Audio(i) => &mut self.audio[i as usize],
             TrackRef::Narration => &mut self.narration,
+            TrackRef::Overlay(i) => &mut self.overlay[i as usize],
         }
     }
 
     pub fn all_tracks() -> Vec<TrackRef> {
-        let mut v = vec![TrackRef::Video];
+        // Top of the picture first: this is also the layer order.
+        let mut v: Vec<TrackRef> = (0..MAX_OVERLAYS as u8)
+            .rev()
+            .map(TrackRef::Overlay)
+            .collect();
+        v.push(TrackRef::Video);
         v.extend((0..MAX_AUDIO_TRACKS as u8).map(TrackRef::Audio));
         v.push(TrackRef::Narration);
         v
