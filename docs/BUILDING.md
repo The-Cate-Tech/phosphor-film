@@ -4,7 +4,7 @@
 
 | Distro | Command |
 |---|---|
-| Rocky / RHEL 10 | `sudo dnf install -y epel-release && sudo dnf config-manager --set-enabled crb && sudo dnf install -y gtk4-devel libadwaita-devel gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel gcc pkgconf` then `scripts/build-ges.sh` (EL10 has no GES package) |
+| Rocky / RHEL 10 | `sudo dnf install -y epel-release && sudo dnf config-manager --set-enabled crb && sudo dnf install -y gtk4-devel libadwaita-devel gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel gcc pkgconf meson flex bison`, or just `build-aux/setup-build-deps.sh`. EL10 has no GES package: use `make`, which builds it inside the checkout |
 | Fedora | `sudo dnf install -y gtk4-devel libadwaita-devel gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel gstreamer1-editing-services-devel gcc` |
 | Debian 13 / Ubuntu 24.04 | `sudo apt install libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libges-1.0-dev gstreamer1.0-gl build-essential pkg-config` |
 | Arch | `sudo pacman -S --needed gtk4 libadwaita gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-editing-services base-devel` |
@@ -12,6 +12,9 @@
 Plus Rust (rustup, stable ≥ 1.92). Codecs for camera files: docs/CODECS.md.
 
 ## Build and run
+On Rocky and RHEL, `make build`, `make test` and `make appimage` do the same
+as below with GES taken care of. `build-aux/ges.sh run COMMAND` runs anything
+else that needs it, such as `cargo run`.
 ```
 cargo build --release
 ./target/release/phosphor-film --selftest
@@ -58,10 +61,12 @@ The host needs GTK 4, libadwaita and GStreamer (any GNOME or KDE desktop
 install has them), plus codecs for camera files.
 
 ## Flatpak
+Not built or tested since 0.1.1, so the manifest is in `not-ready/`, where
+`phosphor-release` leaves it alone.
 ```
 flatpak install --user flathub org.gnome.Sdk//50 org.gnome.Platform//50 org.freedesktop.Sdk.Extension.rust-stable//25.08
-flatpak-builder --user --install --force-clean flatpak-build build-aux/flatpak/io.github.the_cate_tech.PhosphorFilm.yml
-flatpak-builder --repo=repo --force-clean flatpak-build build-aux/flatpak/io.github.the_cate_tech.PhosphorFilm.yml
+flatpak-builder --user --install --force-clean flatpak-build build-aux/flatpak/not-ready/io.github.the_cate_tech.PhosphorFilm.yml
+flatpak-builder --repo=repo --force-clean flatpak-build build-aux/flatpak/not-ready/io.github.the_cate_tech.PhosphorFilm.yml
 flatpak build-bundle repo dist/phosphor-film.flatpak io.github.the_cate_tech.PhosphorFilm
 ```
 Flathub later needs `cargo-sources.json` (flatpak-cargo-generator) instead of build-time network.
@@ -73,7 +78,7 @@ git archive --format=tar.gz --prefix=phosphor-film-0.1.0/ -o dist/phosphor-film-
 `dist/phosphor-film-0.1.0-vendored.tar.gz` (made with `cargo vendor`) builds offline.
 
 ## Release checklist
-1. `cargo test`, `scripts/test-distros.sh`, manual list in docs/TESTING.md on a real desktop.
-2. Bump `Cargo.toml` version, `metainfo.xml` release, `CHANGELOG.md`.
-3. Tag `vX.Y.Z` on the workstation; build AppImage + Flatpak bundle + tarballs.
-4. `gh release create vX.Y.Z dist/* --notes-file CHANGELOG.md`.
+1. `make test`, and the manual list in docs/TESTING.md on a real desktop.
+2. Bump the version: `Cargo.toml`, `Cargo.lock`, the spec and its changelog, the metainfo `<release>`, `CHANGELOG.md`.
+3. Push main. On Petra: `phosphor-release phosphor-film`, look at the draft, then the same with `--publish`. That also adds it to the Phosphor repository.
+4. The store pictures in `docs/screenshots/` are the real window with footage drawn by `scripts/make-demo-footage.py`. Retake them when the window changes.

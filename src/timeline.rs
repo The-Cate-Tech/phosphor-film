@@ -372,7 +372,7 @@ impl Engine {
             let _ = clip.set_child_property("text", plain(&text).to_value());
             let _ = clip.set_child_property(
                 "font-desc",
-                format!("{} Bold {px}", st.font_family).to_value(),
+                format!("{} Bold {px}px", st.font_family).to_value(),
             );
             let _ = clip.set_child_property("color", st.color.to_value());
             let _ = clip.set_child_property("foreground-color", 0u32.to_value());
@@ -381,6 +381,7 @@ impl Engine {
             set_enum_child(el, "valignment", "position");
             let _ = clip.set_child_property("ypos", st.position.clamp(0.0, 1.0).to_value());
             if let Some(o) = overlay_of(clip.upcast_ref()) {
+                o.set_property("auto-resize", false);
                 o.set_property("shaded-background", st.boxed);
                 o.set_property_from_str("line-alignment", "center");
             }
@@ -627,6 +628,8 @@ impl Engine {
                 };
                 let _ = clip.set_child_property("ypos", y.to_value());
                 if let Some(o) = overlay_of(clip.upcast_ref()) {
+                    // On by default, it multiplies the size by width / 640.
+                    o.set_property("auto-resize", false);
                     o.set_property_from_str(
                         "line-alignment",
                         match spec.halign {

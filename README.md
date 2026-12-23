@@ -6,9 +6,12 @@ A beginner-first video editor for Linux, from the Phosphor suite (Cate-Tech).
 Bare bones on purpose: easy steps, real camera files, GPU preview, and
 nothing ever leaves your machine. First target camera: **Lumix S5II / S5IIX**.
 
-> Status: **0.2.0.** Built and tested on Rocky Linux 10.3, the reference
-> system; what that covers is in [docs/TESTING.md](docs/TESTING.md). Not yet
-> run on a real NVIDIA desktop: that's the next step.
+> Status: **0.2.1.** Built and tested on Rocky Linux 10.3, the reference
+> system; what that covers is in [docs/TESTING.md](docs/TESTING.md). Its
+> self-test passes on a real RTX 4070 Ti Super; editing real camera footage
+> there is the next step.
+
+![Phosphor Film](docs/screenshots/main.png)
 
 ## What it does
 
@@ -33,19 +36,23 @@ nothing ever leaves your machine. First target camera: **Lumix S5II / S5IIX**.
 
 ## Install
 
-**Rocky Linux / RHEL 10 (recommended):** download the RPM from Releases, then:
+**Rocky Linux / RHEL 10 (recommended):** add the Phosphor
+software repository once, then install Film:
 
 ```
-sudo dnf install ./phosphor-film-0.2.0-1.el10.x86_64.rpm
+sudo dnf install https://the-cate-tech.github.io/phosphor-packages/phosphor-repo.rpm
+sudo dnf install phosphor-film
 ```
 
-It brings everything Film needs except codecs.
+After the first command you can also find it in GNOME Software: search for
+"phosphor". It then updates with the rest of your system. It brings
+everything Film needs except codecs.
 
 **AppImage** (Releases): download, `chmod +x`, run. Uses your system's GTK 4,
 libadwaita and GStreamer. Tested on Rocky 10 for this version; Debian and
 Arch passes are on the [roadmap](docs/ROADMAP.md).
 
-**Flatpak** (Releases, `phosphor-film.flatpak`): `flatpak install --user phosphor-film.flatpak`.
+**Flatpak:** not offered for this version (docs/ROADMAP.md).
 
 **From source:** [docs/BUILDING.md](docs/BUILDING.md).
 

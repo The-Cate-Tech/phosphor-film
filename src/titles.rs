@@ -219,7 +219,7 @@ impl TitleSpec {
         let px = (self.size.clamp(0.02, 0.3) * height as f64)
             .round()
             .max(8.0);
-        // Pango sizes in points; GES renders at 72 dpi-equivalent, so px == pt.
+        // In pixels, not points, so no screen setting changes it.
         let mut d = self.font_family.trim().to_string();
         if d.is_empty() {
             d = "Sans".into();
@@ -230,7 +230,7 @@ impl TitleSpec {
         if self.italic {
             d.push_str(" Italic");
         }
-        format!("{d} {px}")
+        format!("{d} {px}px")
     }
 
     pub fn lines(&self) -> usize {
@@ -314,8 +314,8 @@ mod tests {
             bold: true,
             ..Default::default()
         };
-        assert_eq!(t.font_desc(1080), "Cinzel Bold 108");
-        assert_eq!(t.font_desc(2160), "Cinzel Bold 216");
+        assert_eq!(t.font_desc(1080), "Cinzel Bold 108px");
+        assert_eq!(t.font_desc(2160), "Cinzel Bold 216px");
     }
 
     #[test]

@@ -200,3 +200,17 @@ can't be decoded on their own. Costs a little file size.
 
 **D23 — Copyright held by Dennis Walter Godowsky personally; GPL-3.0-or-later;
 names/icon as trademarks** (same as the rest of the suite).
+
+**D43 — Text sizes are pixels worked out by Film.** GStreamer's textoverlay
+multiplies the font by the film's width / 640 (`auto-resize`) and by the
+screen's dpi for point sizes. Both are off: a size is a share of the picture
+height, the same in the preview and in every export.
+
+**D44 — The RPM in the Phosphor repository is the main way to get Film.** It
+meets `STANDARDS.md` in phosphor-packages: it needs only BaseOS and AppStream,
+and its store page has pictures. Codecs stay the user's own step, and the page
+says so. GES is built from a file whose checksum is in `build-aux/ges.sh`.
+
+**D45 — One picture per scene on the timeline.** Read in the background, one
+at a time, at the scene's first half second. A full strip of pictures waits
+for proxies (0.3): it would mean decoding 6K files all over.

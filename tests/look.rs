@@ -705,3 +705,35 @@ fn another_frame_rate_stays_even() {
         }
     }
 }
+
+/// Letters take the share of the picture they were given, in a small film
+/// and a big one: GStreamer rescales text by the width unless told not to.
+#[test]
+fn text_is_the_size_it_says() {
+    if !ready() {
+        return;
+    }
+    for (w, h) in [(320, 180), (1280, 720)] {
+        let d = tempfile::tempdir().unwrap();
+        let mut p = film(w, h);
+        let mut spec = phosphor_film::titles::TitleSpec::default();
+        spec.text = "HHH".into();
+        spec.size = 0.2;
+        spec.background = 0xFF00_0000;
+        spec.animation = phosphor_film::titles::Animation::None;
+        let mut c = clip(&solid(d.path(), "x.mkv", RED, 1));
+        c.kind = ClipKind::Title(spec);
+        c.duration = 1.0;
+        put(&mut p, TrackRef::Video, c, 0.0);
+        let s = phosphor_film::media::frame_at(&export(&p, d.path()), 0.5, w).unwrap();
+        let white = (0..200)
+            .filter(|i| {
+                let y = *i as f64 / 200.0;
+                (0..300).any(|x| s.at(x as f64 / 300.0, y).iter().all(|v| *v > 200))
+            })
+            .count() as f64
+            / 200.0;
+        // Capitals are about 0.7 of the letter size.
+        assert!((0.11..0.18).contains(&white), "{w}x{h}: {white}");
+    }
+}

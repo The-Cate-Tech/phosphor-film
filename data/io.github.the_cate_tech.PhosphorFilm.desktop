@@ -2,7 +2,7 @@
 Type=Application
 Name=Phosphor Film
 GenericName=Video Editor
-Comment=Beginner-first video editor: cut, titles, captions, effects, green screen, anamorphic desqueeze
+Comment=Edit video from real cameras
 Exec=phosphor-film %f
 Icon=io.github.the_cate_tech.PhosphorFilm
 Terminal=false

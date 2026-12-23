@@ -4,9 +4,9 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Phosphor Film</name>
-  <summary>Beginner-first video editor for camera footage</summary>
+  <summary>Edit video from real cameras</summary>
   <developer id="io.github.the_cate_tech">
-    <name>Cate-Tech</name>
+    <name>Dennis Godowsky (Cate-Tech)</name>
   </developer>
   <description>
     <p>
@@ -15,23 +15,44 @@
       runs on the GPU and nothing ever leaves your computer.
     </p>
     <ul>
-      <li>Drag files in, drag across the timeline to pick a range, cut, copy, paste or delete</li>
-      <li>Up to four extra sound tracks, lined up automatically by finding the clap</li>
-      <li>V-Log friendly: apply .cube and .lut files, plus white balance, brightness, shadows and highlights</li>
-      <li>Anamorphic desqueeze for full-frame and Super 35, with any squeeze factor for odd lenses</li>
-      <li>Pictures you can stretch to any length, title cards and rolling credits in any installed font</li>
-      <li>Slow motion, transitions, effects, green screen, picture-in-picture and vertical Shorts</li>
-      <li>Captions written by a speech model on your own computer</li>
-      <li>Record narration, or dub over a stretch of the film</li>
-      <li>Record from an HDMI capture card, desqueezed live</li>
-      <li>Export for YouTube, X, Jellyfin and Blu-ray, or as a GIF or sound file</li>
-      <li>Optional local link so Phosphor (or a local model) can run simple commands</li>
+      <li>Drag files in, then cut, trim, split and rearrange; projects save themselves</li>
+      <li>Slow motion, transitions, effects, green screen and picture-in-picture</li>
+      <li>Titles, rolling credits, and captions written by a speech model on your own computer</li>
+      <li>V-Log friendly: LUT files, white balance, brightness, shadows and highlights</li>
+      <li>Anamorphic desqueeze for full-frame and Super 35, with any factor for odd lenses</li>
+      <li>Four extra sound tracks, lined up automatically by finding the clap</li>
+      <li>Record narration, or video from an HDMI capture card, desqueezed live</li>
+      <li>Export for YouTube, Shorts, Jellyfin and Blu-ray, or as a GIF or sound file</li>
+      <li>An optional assistant: load your own model, it proposes edits, you apply them</li>
     </ul>
+    <p>
+      Many cameras record H.264 or HEVC, which need codecs that Rocky Linux and
+      Red Hat Enterprise Linux leave out. Phosphor Film includes none of them; its Codecs window
+      checks your computer and shows how to add what's missing.
+    </p>
   </description>
   <launchable type="desktop-id">io.github.the_cate_tech.PhosphorFilm.desktop</launchable>
   <url type="homepage">https://github.com/The-Cate-Tech/phosphor-film</url>
   <url type="bugtracker">https://github.com/The-Cate-Tech/phosphor-film/issues</url>
   <content_rating type="oars-1.1"/>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Cut, caption and grade your film in one window</caption>
+      <image type="source" width="1360" height="860">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-film/main/docs/screenshots/main.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>One export window for YouTube, Shorts, Jellyfin and Blu-ray</caption>
+      <image type="source" width="1360" height="860">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-film/main/docs/screenshots/export.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Desqueeze anamorphic lenses and apply your LUT</caption>
+      <image type="source" width="1360" height="860">https://raw.githubusercontent.com/The-Cate-Tech/phosphor-film/main/docs/screenshots/lens.png</image>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#8ff0b5</color>
+    <color type="primary" scheme_preference="dark">#17613c</color>
+  </branding>
   <requires>
     <display_length compare="ge">1024</display_length>
   </requires>
@@ -40,6 +61,11 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.2.1" date="2026-12-23">
+      <description>
+        <p>Now in the Phosphor software repository, so it installs and updates with the rest of your system. The Codecs window gives the right steps on Red Hat Enterprise Linux.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-22">
       <description>
         <p>From bare bones to a full beginner editor: speed changes, transitions, effects, one-button green screen, picture-in-picture, captions written by a speech model on your own computer, an assistant that proposes edits, Shorts in one click, and Silver Screen Export for YouTube, X, Jellyfin, Blu-ray, GIF and sound. Projects save themselves. Many fixes, including crashes during quick edits.</p>

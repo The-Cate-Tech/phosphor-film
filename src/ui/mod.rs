@@ -84,6 +84,10 @@ pub struct State {
     /// Peaks per file for waveforms (100 per second).
     pub waveforms: HashMap<String, Rc<Vec<f32>>>,
     pub waveform_pending: std::collections::HashSet<String>,
+    /// A small picture per file and half second, for the timeline. None =
+    /// that moment has no picture, don't ask again.
+    pub thumbs: HashMap<(String, u64), Option<gtk::cairo::ImageSurface>>,
+    pub thumb_busy: bool,
     pub last_live_edit: Option<(String, Instant)>,
     pub hover: Option<(f64, f64)>,
     /// Viewer A/B: show footage as recorded (squeezed).
@@ -191,6 +195,8 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
             live_levels: Vec::new(),
             waveforms: HashMap::new(),
             waveform_pending: Default::default(),
+            thumbs: HashMap::new(),
+            thumb_busy: false,
             last_live_edit: None,
             hover: None,
             squeezed_view: false,
@@ -267,6 +273,16 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     header.pack_start(&open_b);
     header.pack_start(&save_b);
     header.pack_start(&import_b);
+    let by = gtk::Label::new(Some(&format!(
+        "{} · By Dennis Godowsky, a.k.a. Cate-Tech",
+        env!("CARGO_PKG_VERSION")
+    )));
+    by.add_css_class("caption");
+    by.add_css_class("dim-label");
+    // First to give way when the window is narrow.
+    by.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    by.set_margin_start(8);
+    header.pack_start(&by);
     header.pack_end(&menu_b);
     header.pack_end(&export_b);
     header.pack_end(&codecs_b);
@@ -1196,6 +1212,34 @@ impl App {
         self.state.borrow_mut().selected_clip = Some(id);
         self.refresh_all();
         id
+    }
+
+    /// Read the picture a scene starts with, in the background. One at a
+    /// time, so opening a big project doesn't start fifty decoders; drawing
+    /// asks again for the next.
+    pub fn thumb(self: &Rc<Self>, key: (String, u64)) {
+        {
+            let mut s = self.state.borrow_mut();
+            if s.thumb_busy || s.thumbs.contains_key(&key) {
+                return;
+            }
+            s.thumb_busy = true;
+        }
+        let app = self.clone();
+        glib::spawn_future_local(async move {
+            let (path, t) = (PathBuf::from(&key.0), key.1 as f64 / 2.0);
+            let still = gio::spawn_blocking(move || crate::media::frame_at(&path, t, 160)).await;
+            let picture = still
+                .ok()
+                .and_then(|r| r.ok())
+                .and_then(|s| timeline_view::thumb_surface(&s));
+            {
+                let mut s = app.state.borrow_mut();
+                s.thumb_busy = false;
+                s.thumbs.insert(key, picture);
+            }
+            app.w().timeline.queue_draw();
+        });
     }
 
     /// Waveform peaks for a file, computed once in the background.
