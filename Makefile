@@ -5,7 +5,7 @@
 build:
 	bash build-aux/ges.sh run cargo build --release --locked
 
-test check:
+test:
 	bash build-aux/ges.sh run cargo test --release --locked -- --test-threads=2
 
 tarballs:
@@ -16,3 +16,5 @@ appimage:
 
 rpm:
 	bash scripts/build-on-rocky.sh
+
+check: test

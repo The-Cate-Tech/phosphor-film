@@ -11,7 +11,8 @@ sudo=sudo; [ "$(id -u)" != 0 ] || sudo=
 missing() {
   command -v rpmspec >/dev/null || { echo rpm-build; return; }
   rpmspec -q --buildrequires "$spec" | while read -r r; do
-    rpm -q --whatprovides "$r" >/dev/null 2>&1 || echo "$r"
+    # Names only: rpm -q can't compare versions. rpmbuild checks those.
+    rpm -q --whatprovides "${r%% *}" >/dev/null 2>&1 || echo "$r"
   done
 }
 m="$(missing)"
