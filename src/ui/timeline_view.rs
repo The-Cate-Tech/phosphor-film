@@ -949,6 +949,12 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
             {
                 drop_borrow_waveform(app, path, c, cr, &v, y, lh, t == TrackRef::Video)?;
             }
+            // The picture it starts with.
+            let tx = if lh > 50.0 {
+                draw_thumb(app, &s, c, cr, (x0, x1, y, lh))?
+            } else {
+                x0
+            };
             // Label.
             cr.save()?;
             cr.rectangle(x0 + 4.0, y, (x1 - x0 - 8.0).max(0.0), lh);
@@ -962,7 +968,7 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
             text(
                 cr,
                 &format!("{prefix}{}", c.name()),
-                x0 + 8.0,
+                tx + 8.0,
                 y + 18.0,
                 11.5,
                 paint::TEXT,
@@ -973,7 +979,7 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
                 text(
                     cr,
                     &format!("{len:.2} s"),
-                    x0 + 8.0,
+                    tx + 8.0,
                     y + lh - 10.0,
                     12.0,
                     paint::PHOSPHOR,
@@ -985,7 +991,7 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
                     text(
                         cr,
                         &tags.join(" · "),
-                        x0 + 8.0,
+                        tx + 8.0,
                         y + 33.0,
                         10.0,
                         paint::DIM,
@@ -1254,6 +1260,79 @@ fn tags_of(c: &Clip) -> Vec<String> {
         t.push("muted".into());
     }
     t
+}
+
+/// A decoded picture as something cairo can draw.
+pub fn thumb_surface(s: &crate::media::Still) -> Option<cairo::ImageSurface> {
+    let (w, h) = (s.width as usize, s.height as usize);
+    let mut out = cairo::ImageSurface::create(cairo::Format::Rgb24, w as i32, h as i32).ok()?;
+    let stride = out.stride() as usize;
+    {
+        let mut d = out.data().ok()?;
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 3;
+                let p = u32::from_be_bytes([0, s.rgb[i], s.rgb[i + 1], s.rgb[i + 2]]);
+                d[y * stride + x * 4..][..4].copy_from_slice(&p.to_ne_bytes());
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The first picture of a scene, at its left end. Returns where the label
+/// can start.
+fn draw_thumb(
+    app: &Rc<App>,
+    s: &super::State,
+    c: &Clip,
+    cr: &cairo::Context,
+    (x0, x1, y, lh): (f64, f64, f64, f64),
+) -> Result<f64, cairo::Error> {
+    let path = match &c.kind {
+        ClipKind::Media {
+            path,
+            has_video: true,
+            ..
+        }
+        | ClipKind::Image { path, .. } => path,
+        _ => return Ok(x0),
+    };
+    let key = (path.clone(), (c.inpoint * 2.0).round() as u64);
+    let pic = match s.thumbs.get(&key) {
+        Some(Some(p)) => p,
+        Some(None) => return Ok(x0),
+        None => {
+            let a = app.clone();
+            glib::idle_add_local_once(move || a.thumb(key));
+            return Ok(x0);
+        }
+    };
+    let h = lh - 12.0;
+    let (pw, ph) = (pic.width() as f64, pic.height() as f64);
+    // Shown the way the film shows it: desqueezed.
+    let (dw, dh) = match c.desqueeze.direction {
+        crate::desqueeze::Direction::StretchWidth => (pw * c.desqueeze.factor, ph),
+        crate::desqueeze::Direction::SquashHeight => (pw, ph / c.desqueeze.factor),
+    };
+    let w = (h * dw / dh).clamp(16.0, h * 2.0);
+    // A short scene keeps its name instead.
+    if x1 - x0 < w + 30.0 {
+        return Ok(x0);
+    }
+    let scale = (w / dw).max(h / dh);
+    cr.save()?;
+    rounded(cr, x0 + 3.0, y + 6.0, w, h, 4.0);
+    cr.clip();
+    cr.translate(
+        x0 + 3.0 + (w - dw * scale) / 2.0,
+        y + 6.0 + (h - dh * scale) / 2.0,
+    );
+    cr.scale(dw * scale / pw, dh * scale / ph);
+    cr.set_source_surface(pic, 0.0, 0.0)?;
+    cr.paint()?;
+    cr.restore()?;
+    Ok(x0 + w)
 }
 
 /// Draw a clip's waveform. Borrows the app's waveform cache, asking for it

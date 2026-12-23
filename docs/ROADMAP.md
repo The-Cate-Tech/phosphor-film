@@ -10,6 +10,7 @@ built and tested there first. Other distributions follow.
 ## Done
 - **0.1** Timeline, clap sync, LUTs, desqueeze, titles, narration, Blu-ray and Jellyfin export.
 - **0.1.1** Seamless anamorphic, capture card with live desqueeze.
+- **0.2.1** In the software store, pictures on the timeline, true text sizes.
 - **0.2** The beginner toolbox: speed, transitions, effects, green screen, overlays, captions, assistant, shapes, exports, RPM.
 
 ## 0.2.x: real machines, other distributions

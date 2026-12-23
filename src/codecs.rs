@@ -168,6 +168,9 @@ pub const NEEDS: &[Need] = &[
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Distro {
+    /// Red Hat's own: extra repositories are switched on through the subscription.
+    Rhel,
+    /// Rocky, AlmaLinux, CentOS Stream.
     RhelLike,
     Fedora,
     Debian,
@@ -197,6 +200,8 @@ pub fn distro_from_os_release(text: &str) -> Distro {
     let all = format!("{id} {like}");
     if id == "fedora" {
         Distro::Fedora
+    } else if id == "rhel" {
+        Distro::Rhel
     } else if all.contains("rhel") || all.contains("centos") || id == "rocky" || id == "almalinux" {
         Distro::RhelLike
     } else if all.contains("debian") || all.contains("ubuntu") {
@@ -211,6 +216,13 @@ pub fn distro_from_os_release(text: &str) -> Distro {
 /// Commands to show (never run) for the patent-encumbered codec set.
 pub fn install_commands(d: Distro) -> Vec<String> {
     match d {
+        Distro::Rhel => vec![
+            "sudo subscription-manager repos --enable codeready-builder-for-rhel-$(rpm -E %rhel)-$(arch)-rpms".into(),
+            "sudo dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm".into(),
+            "sudo dnf install -y https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm".into(),
+            "sudo dnf install -y --allowerasing ffmpeg-libs".into(),
+            "sudo dnf install -y gstreamer1-plugin-libav gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly".into(),
+        ],
         Distro::RhelLike => vec![
             "sudo dnf install -y epel-release".into(),
             "sudo dnf config-manager --set-enabled crb".into(),
@@ -350,6 +362,10 @@ mod tests {
             Distro::RhelLike
         );
         assert_eq!(distro_from_os_release("ID=fedora\n"), Distro::Fedora);
+        assert_eq!(
+            distro_from_os_release("ID=\"rhel\"\nID_LIKE=\"centos fedora\"\n"),
+            Distro::Rhel
+        );
         assert_eq!(distro_from_os_release("ID=debian\n"), Distro::Debian);
         assert_eq!(
             distro_from_os_release("ID=ubuntu\nID_LIKE=debian\n"),

@@ -23,9 +23,9 @@
 %global __requires_exclude ^libges-1\\.0\\.so.*$
 
 Name:           phosphor-film
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
-Summary:        Beginner-first, GPU-assisted video editor
+Summary:        Edit video from real cameras
 License:        GPL-3.0-or-later AND LGPL-2.1-or-later AND MPL-2.0 AND MIT AND Apache-2.0 AND BSD-3-Clause AND Unicode-3.0
 URL:            https://github.com/The-Cate-Tech/phosphor-film
 Source0:        %{name}-%{version}-src-vendored.tar.gz
@@ -133,5 +133,8 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_datadir}/icons/hicolor/*/apps/%{app_id}.*
 
 %changelog
+* Wed Dec 23 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.2.1-1
+- Store listing with pictures, codec help for RHEL, buildable with phosphor-release.
+
 * Tue Dec 22 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.2.0-1
 - First RPM. Private GStreamer Editing Services 1.26.7.

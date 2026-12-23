@@ -11,13 +11,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . /etc/os-release
 case " $ID $ID_LIKE " in *" rhel "*|*" fedora "*) ;; *) echo "This is for Rocky, RHEL and Fedora" >&2; exit 1 ;; esac
-sudo=sudo; [ "$(id -u)" = 0 ] && sudo=
 v="$(grep -m1 ^version Cargo.toml | cut -d\" -f2)"
 bash build-aux/make-tarballs.sh
 if [ -z "${SKIP_DEPS:-}" ]; then
-  $sudo dnf install -y epel-release dnf-plugins-core rpm-build || true
-  $sudo dnf config-manager --set-enabled crb || true
-  $sudo dnf builddep -y build-aux/rpm/phosphor-film.spec
+  bash build-aux/setup-build-deps.sh
 fi
 top="$PWD/dist/rpmbuild"
 rpmbuild -ba --define "_topdir $top" --define "_sourcedir $PWD/dist" build-aux/rpm/phosphor-film.spec

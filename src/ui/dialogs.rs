@@ -253,9 +253,9 @@ pub fn phosphor_mic(app: &Rc<App>) {
         ("AppImage", "to match how you installed Film")
     } else {
         match crate::codecs::detect_distro() {
-            crate::codecs::Distro::RhelLike | crate::codecs::Distro::Fedora => {
-                ("RPM", "which is what we recommend on your system")
-            }
+            crate::codecs::Distro::Rhel
+            | crate::codecs::Distro::RhelLike
+            | crate::codecs::Distro::Fedora => ("RPM", "which is what we recommend on your system"),
             _ => ("AppImage", "which runs on your system as it is"),
         }
     };
