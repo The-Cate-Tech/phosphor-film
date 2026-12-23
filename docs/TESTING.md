@@ -3,6 +3,20 @@
 Two parts: what was really run for 0.2.0, and what still needs a person at
 the machine. Nothing here is a guess; untested things are listed as untested.
 
+# 0.2.1 record (2026-12-23)
+- `phosphor-release` was run start to finish on Rocky 10, with only GitHub's
+  release step faked: every test, tarballs, AppImage, RPM.
+- The store audit in phosphor-packages passes.
+- On a bare Rocky 10: upgrade from 0.2.0, `rpm -V`, install through PackageKit
+  (what GNOME Software uses), and Film's page and search result in the real
+  GNOME Software window, from a test copy of the repository.
+- New test: text takes the same share of a small and a large film. A 1080p
+  film with a title and captions was exported and looked at.
+- Dennis ran `--selftest` on Petra (RTX 4070 Ti Super) with 0.2.0: GPU grade,
+  NVDEC and NVENC are all found.
+- Not tested: RHEL itself, including the RHEL codec commands, which follow
+  Red Hat's and EPEL's instructions; and everything in the list below.
+
 # 0.2 record (2026-12-22)
 
 ## Where
@@ -18,7 +32,7 @@ and the Flatpak were last run for 0.1.1, not for 0.2 (docs/ROADMAP.md).
 | Suite | Checks | Tests |
 |---|---|---|
 | library | edits (3,600 random ones too), captions, looks, lenses, export plans, project files | 121 |
-| `look` | exports a film and looks at its pictures and sound: cuts, transitions, speed, green screen, titles, captions, crop, shapes, dubbing, exact frames, another frame rate | 13 |
+| `look` | exports a film and looks at its pictures and sound: cuts, transitions, speed, green screen, titles, captions, crop, shapes, dubbing, exact frames, another frame rate | 14 |
 | `exports` | MP4, AVI, GIF, sound only; sizes; stopping; never overwriting a source | 3 |
 | `engine`, `capture` | clap sync, desqueeze, keep recorded pixels, recording | 7 |
 | `ears`, `brain`, `raw` | captions, assistant and RAW stills. Skip themselves unless given a model or files | 3 |
