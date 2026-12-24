@@ -1081,7 +1081,7 @@ fn draw(app: &Rc<App>, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo:
             cr.rectangle(x, mid - a, (0.05 * v.pps).max(1.0), a * 2.0);
         }
         cr.fill()?;
-        text(cr, "● REC", x0 + 6.0, y + 16.0, 11.0, paint::RED, true);
+        text(cr, "REC", x0 + 6.0, y + 16.0, 11.0, paint::RED, true);
     }
 
     // Selection.

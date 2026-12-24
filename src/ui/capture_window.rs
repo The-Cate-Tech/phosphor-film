@@ -80,7 +80,7 @@ pub fn open(app: &Rc<App>) {
     folder_label.set_xalign(0.0);
     folder_label.set_wrap(true);
     folder_label.add_css_class("dim-label");
-    let record = gtk::ToggleButton::with_label("● Record");
+    let record = gtk::ToggleButton::with_label("Record");
     record.add_css_class("destructive-action");
     record.add_css_class("pill");
     let status = gtk::Label::new(Some("Not recording"));
@@ -260,7 +260,7 @@ pub fn open(app: &Rc<App>) {
                 } else if r.path.is_some() {
                     let t = r.elapsed() as u64;
                     w2.status.set_text(&format!(
-                        "● REC  {:02}:{:02}:{:02}   {:.1} GB",
+                        "REC  {:02}:{:02}:{:02}   {:.1} GB",
                         t / 3600,
                         (t / 60) % 60,
                         t % 60,
@@ -510,7 +510,7 @@ fn start_recording(app: &Rc<App>, w: &Rc<Win>) {
 
 fn finish_recording(app: &Rc<App>, w: &Rc<Win>) {
     let r = w.running.borrow_mut().take();
-    w.record.set_label("● Record");
+    w.record.set_label("Record");
     for wd in [
         w.video.upcast_ref::<gtk::Widget>(),
         w.mode.upcast_ref(),
