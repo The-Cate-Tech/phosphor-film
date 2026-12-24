@@ -214,3 +214,10 @@ says so. GES is built from a file whose checksum is in `build-aux/ges.sh`.
 **D45 — One picture per scene on the timeline.** Read in the background, one
 at a time, at the scene's first half second. A full strip of pictures waits
 for proxies (0.3): it would mean decoding 6K files all over.
+
+**D46 — Graphics card encoders are tried before they're trusted.** One that is
+listed can still refuse to work (driver, label, session limit). `gpu_encoders`
+encodes half a second with each, once per run, and leaves out what fails, so an
+export falls back to the processor. `--selftest` shows the result. H.264 from
+graphics cards may be any variant of "high" (`asked_caps`); x264 makes the exact
+one it's asked for.
