@@ -166,6 +166,8 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         .gpu_grade
         .unwrap_or_else(crate::gstplugin::gpu_grade_works);
     crate::codecs::set_gpu_decode(settings.gpu_decode);
+    // Try the graphics card's encoders now, so the export window opens at once.
+    std::thread::spawn(crate::codecs::gpu_encoders);
     let engine = match Engine::new(gpu_grade) {
         Ok(e) => e,
         Err(e) => {

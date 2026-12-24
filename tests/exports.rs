@@ -5,7 +5,7 @@
 use gst::prelude::*;
 use phosphor_film::export::{plan_with, Options, Preset, Size, SoundFormat};
 use phosphor_film::project::{Canvas, Clip, ClipKind, Project, TrackRef};
-use phosphor_film::{codecs, edit, gstplugin, media, timeline};
+use phosphor_film::{codecs, edit, export, gstplugin, media, timeline};
 use std::path::{Path, PathBuf};
 
 fn ready() -> bool {
@@ -178,4 +178,82 @@ fn a_missing_clip_stops_the_export_and_leaves_nothing() {
         .map(|f| f.file_name())
         .collect();
     assert_eq!(left.len(), 1, "{left:?}");
+}
+
+/// Every graphics card encoder this computer offers is tried for real, and
+/// one that fails is left out instead of breaking exports. Here x264 plays
+/// the part, including the looser labels graphics cards need.
+#[test]
+fn encoders_are_tried_before_they_are_trusted() {
+    if !ready() {
+        return;
+    }
+    let mut all = codecs::available_factories();
+    assert_eq!(
+        phosphor_film::timeline::try_encoder("x264enc", &all),
+        Ok(())
+    );
+    // Not x264, so it goes through the looser labels.
+    if codecs::element_exists("openh264enc") {
+        assert_eq!(timeline::try_encoder("openh264enc", &all), Ok(()));
+    }
+    for (n, r) in codecs::gpu_encoders() {
+        println!("{n}: {r:?}");
+        assert_eq!(all.iter().any(|a| a == n), r.is_ok(), "{n}");
+    }
+    // Something that says it's an encoder and isn't.
+    all.push("nvh264enc-missing".into());
+    assert!(phosphor_film::timeline::try_encoder("nvh264enc-missing", &all).is_err());
+}
+
+/// Graphics cards write H.264 "high" with extra flags saying which variant
+/// it is, and GStreamer then no longer calls it plain "high". 0.2.0 insisted
+/// on that, so every NVIDIA export failed with "not-negotiated".
+#[test]
+fn the_labels_graphics_cards_use_are_accepted() {
+    if !ready() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let plain = d.path().join("plain.264");
+    run(&format!(
+        "videotestsrc num-buffers=12 ! video/x-raw,width=640,height=360 ! x264enc bframes=0 ! \
+         video/x-h264,profile=high,stream-format=byte-stream ! filesink location={}",
+        plain.display()
+    ))
+    .unwrap();
+    let bytes = std::fs::read(&plain).unwrap();
+    let sps = bytes.windows(4).position(|w| w == [0, 0, 1, 0x67]).unwrap();
+    let all = codecs::available_factories();
+    let mut plan = export::plan(Preset::Jellyfin { hevc: false }, 1.0, 640, 360, &all).unwrap();
+    for factory in ["nvh264enc", "nvcudah264enc", "vah264enc"] {
+        plan.video_factory = factory.into();
+        for flags in [0x00, 0x08, 0x0c] {
+            let mut b = bytes.clone();
+            b[sps + 5] = flags;
+            let f = d.path().join("card.264");
+            std::fs::write(&f, b).unwrap();
+            let r = run(&format!(
+                "filesrc location={} ! h264parse ! capsfilter caps=\"{}\" ! fakesink",
+                f.display(),
+                timeline::asked_caps(&plan)
+            ));
+            assert_eq!(r, Ok(()), "{factory} {flags:#x}");
+        }
+    }
+}
+
+fn run(desc: &str) -> Result<(), String> {
+    let p = gst::parse::launch(desc).map_err(|e| e.to_string())?;
+    let started = p.set_state(gst::State::Playing);
+    let m = p.bus().unwrap().timed_pop_filtered(
+        gst::ClockTime::from_seconds(20),
+        &[gst::MessageType::Eos, gst::MessageType::Error],
+    );
+    let _ = p.set_state(gst::State::Null);
+    match m.as_ref().map(|m| m.view()) {
+        Some(gst::MessageView::Eos(_)) => started.map(|_| ()).map_err(|e| e.to_string()),
+        Some(gst::MessageView::Error(e)) => Err(e.debug().unwrap_or_default().to_string()),
+        _ => Err("no answer".into()),
+    }
 }

@@ -141,8 +141,6 @@ fn main() -> ExitCode {
             for n in [
                 "nvh264dec",
                 "nvh265dec",
-                "nvh264enc",
-                "nvh265enc",
                 "avdec_h264",
                 "avdec_h265",
                 "avdec_prores",
@@ -156,6 +154,15 @@ fn main() -> ExitCode {
                         "no"
                     }
                 );
+            }
+            if codecs::gpu_encoders().is_empty() {
+                println!("Graphics card encoding: none here, exports use the processor");
+            }
+            for (n, r) in codecs::gpu_encoders() {
+                match r {
+                    Ok(()) => println!("  {n:<16} works (made a real test video)"),
+                    Err(e) => println!("  {n:<16} DOESN'T WORK, exports use the processor: {e}"),
+                }
             }
             ExitCode::SUCCESS
         }

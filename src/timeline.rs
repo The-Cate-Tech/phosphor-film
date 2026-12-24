@@ -1249,6 +1249,89 @@ fn flag_pixel_aspect(pad: &gst::Pad, par: f64) {
     });
 }
 
+/// What the encoder's output must be. x264 makes exactly the H.264 profile
+/// and level it's asked for. Graphics cards choose a variant of "high" and
+/// the level themselves, and label the file with it; asking for one exact
+/// label makes them fail with "not-negotiated". Every player that plays
+/// "high" plays these.
+pub fn asked_caps(plan: &Plan) -> String {
+    if plan.codec != crate::export::Codec::H264 || plan.video_factory == "x264enc" {
+        return plan.video_caps.clone();
+    }
+    plan.video_caps
+        .replace(
+            "profile=high",
+            "profile=(string){high,progressive-high,constrained-high}",
+        )
+        .replace(",level=(string)4.1", "")
+}
+
+/// Encode half a second for real, the way an export does.
+pub fn try_encoder(factory: &str, all: &[String]) -> Result<(), String> {
+    use crate::export;
+    let hevc = export::HEVC_FACTORIES.contains(&factory);
+    let have: Vec<String> = all
+        .iter()
+        .filter(|a| {
+            *a == factory
+                || !(export::H264_FACTORIES.contains(&a.as_str())
+                    || export::HEVC_FACTORIES.contains(&a.as_str()))
+        })
+        .cloned()
+        .collect();
+    let plan = export::plan(export::Preset::Jellyfin { hevc }, 1.0, 640, 360, &have)?;
+    let pipe = gst::Pipeline::new();
+    pipe.connect_deep_element_added({
+        let plan = plan.clone();
+        move |_, _, el| prepare_element(el, &plan)
+    });
+    let e = |e: &dyn std::fmt::Display| e.to_string();
+    let src = gst::parse::bin_from_description_with_name(
+        "videotestsrc num-buffers=12 ! capsfilter caps=\"video/x-raw,format=AYUV,width=640,height=360,framerate=24/1\"",
+        true,
+        "trial",
+    )
+    .map_err(|x| e(&x))?;
+    let enc = gst::ElementFactory::make("encodebin")
+        .property("profile", encoding_profile(&plan))
+        .build()
+        .map_err(|x| e(&x))?;
+    let sink = gst::ElementFactory::make("fakesink")
+        .property("sync", false)
+        .build()
+        .map_err(|x| e(&x))?;
+    pipe.add_many([src.upcast_ref(), &enc, &sink])
+        .map_err(|x| e(&x))?;
+    let pad = enc
+        .request_pad_simple("video_%u")
+        .ok_or("the encoder doesn't fit the export")?;
+    src.static_pad("src")
+        .ok_or("no source")?
+        .link(&pad)
+        .map_err(|x| e(&x))?;
+    enc.link(&sink).map_err(|x| e(&x))?;
+    let mut result = pipe
+        .set_state(gst::State::Playing)
+        .map(|_| ())
+        .map_err(|x| e(&x));
+    if let Some(bus) = pipe.bus() {
+        // The first error says why; a refused start leaves it here too.
+        match bus.timed_pop_filtered(
+            gst::ClockTime::from_seconds(10),
+            &[gst::MessageType::Error, gst::MessageType::Eos],
+        ) {
+            Some(m) => {
+                if let gst::MessageView::Error(x) = m.view() {
+                    result = Err(format!("{} ({})", x.error(), x.debug().unwrap_or_default()));
+                }
+            }
+            None => result = result.and(Err("no answer in 10 seconds".into())),
+        }
+    }
+    let _ = pipe.set_state(gst::State::Null);
+    result
+}
+
 pub fn encoding_profile(plan: &Plan) -> gst_pbutils::EncodingProfile {
     let caps = |s: &str| gst::Caps::from_str(s).unwrap_or_else(|_| gst::Caps::new_any());
     let acaps = caps(&plan.audio_caps);
@@ -1267,7 +1350,7 @@ pub fn encoding_profile(plan: &Plan) -> gst_pbutils::EncodingProfile {
             .build()
             .upcast();
     }
-    let video = gst_pbutils::EncodingVideoProfile::builder(&caps(&plan.video_caps))
+    let video = gst_pbutils::EncodingVideoProfile::builder(&caps(&asked_caps(plan)))
         .preset_name(&plan.video_factory)
         .presence(0)
         // The timeline already runs at the film's frame rate. Encodebin's

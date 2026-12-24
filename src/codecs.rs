@@ -285,8 +285,44 @@ pub fn check() -> Vec<NeedStatus> {
         .collect()
 }
 
-/// Every element factory name, for the export planner.
+/// Every element factory name, for the export planner. A graphics card
+/// encoder is only in it once it has made a real picture here: a driver can
+/// offer one that then refuses to work, and the processor should take over.
 pub fn available_factories() -> Vec<String> {
+    let broken: Vec<&str> = gpu_encoders()
+        .iter()
+        .filter(|(_, r)| r.is_err())
+        .map(|(n, _)| *n)
+        .collect();
+    every_factory()
+        .into_iter()
+        .filter(|f| !broken.contains(&f.as_str()))
+        .collect()
+}
+
+/// The graphics card encoders this computer offers, and whether each really
+/// works. Tried once per run; takes a moment the first time.
+pub fn gpu_encoders() -> &'static [(&'static str, Result<(), String>)] {
+    static TRIED: std::sync::OnceLock<Vec<(&'static str, Result<(), String>)>> =
+        std::sync::OnceLock::new();
+    TRIED.get_or_init(|| {
+        let all = every_factory();
+        crate::export::H264_FACTORIES
+            .iter()
+            .chain(crate::export::HEVC_FACTORIES)
+            .filter(|f| crate::export::is_gpu_encoder(f) && all.iter().any(|a| a == *f))
+            .map(|f| {
+                let r = crate::timeline::try_encoder(f, &all);
+                if let Err(e) = &r {
+                    eprintln!("phosphor-film: {f} doesn't work here, not using it: {e}");
+                }
+                (*f, r)
+            })
+            .collect()
+    })
+}
+
+fn every_factory() -> Vec<String> {
     gst::Registry::get()
         .features(gst::ElementFactory::static_type())
         .into_iter()
