@@ -48,6 +48,8 @@ BuildRequires:  gstreamer1-plugins-good
 BuildRequires:  gstreamer1-plugins-bad-free
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
+# GTK 4 stops at start without libGLESv2 but does not ask for it.
+Requires:       libglvnd-gles
 Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-bad-free
@@ -135,6 +137,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %changelog
 * Wed Dec 23 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.2.1-1
 - Store listing with pictures, codec help for RHEL, buildable with phosphor-release.
+- Ask for libglvnd-gles, which GTK needs and a lean Rocky may lack.
 
 * Tue Dec 22 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.2.0-1
 - First RPM. Private GStreamer Editing Services 1.26.7.
