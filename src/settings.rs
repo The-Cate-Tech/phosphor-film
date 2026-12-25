@@ -14,7 +14,7 @@ pub struct Settings {
     pub look: String,
     /// Height the preview renders at: 540, 720 or 1080.
     pub preview_height: u32,
-    /// Prefer NVIDIA hardware decoders when present.
+    /// Prefer graphics card decoders when present.
     pub gpu_decode: bool,
     /// Grade on the GPU (OpenGL). None = decide by testing at startup.
     pub gpu_grade: Option<bool>,

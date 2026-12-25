@@ -114,25 +114,25 @@ pub fn describe_video_caps(caps: &str) -> (String, u32, String) {
 }
 
 /// Why a stream will or won't use the GPU, for the info panel.
-pub fn decode_notes(v: &VideoInfo, nvdec_h264: bool, nvdec_h265: bool) -> Vec<String> {
+pub fn decode_notes(v: &VideoInfo, gpu_h264: Option<&str>, gpu_h265: Option<&str>) -> Vec<String> {
     let mut n = Vec::new();
     let h264 = v.caps.starts_with("video/x-h264");
     let h265 = v.caps.starts_with("video/x-h265");
     if h264 && (v.chroma == "4:2:2" || v.depth > 8) {
         n.push(format!(
-            "{}: NVIDIA cards before the RTX 50 series can't decode this in hardware, \
+            "{}: AMD cards, and NVIDIA's before the RTX 50 series, can't decode this, \
              so Film decodes it on the CPU. Big ALL-Intra files may stutter while \
              scrubbing; lower the preview quality, or use the camera's proxy files.",
             v.format
         ));
-    } else if h264 && nvdec_h264 {
-        n.push("Decoded on the GPU (NVDEC).".into());
+    } else if let (true, Some(maker)) = (h264, gpu_h264) {
+        n.push(format!("Decoded on the graphics card ({maker})."));
     } else if h265 && v.chroma == "4:2:2" {
-        n.push("HEVC 4:2:2: decoded on the CPU (NVDEC on RTX 40 and older can't).".into());
-    } else if h265 && nvdec_h265 {
-        n.push("Decoded on the GPU (NVDEC).".into());
+        n.push("HEVC 4:2:2: decoded on the CPU (AMD cards, and NVIDIA's before the RTX 50 series, can't).".into());
+    } else if let (true, Some(maker)) = (h265, gpu_h265) {
+        n.push(format!("Decoded on the graphics card ({maker})."));
     } else if h264 || h265 {
-        n.push("Decoded on the CPU (no NVIDIA decoder found; see Codecs).".into());
+        n.push("Decoded on the CPU (no graphics card decoder found; see Codecs).".into());
     }
     if v.width > 4096 {
         n.push("Wider than 4096: Film previews it scaled down; export keeps full size where the codec allows.".into());
@@ -239,9 +239,11 @@ pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
         m.audio_caps = a.caps().map(|c| c.to_string()).unwrap_or_default();
     }
     if let Some(v) = &m.video {
-        let nv264 = crate::codecs::element_exists("nvh264dec");
-        let nv265 = crate::codecs::element_exists("nvh265dec");
-        m.notes = decode_notes(v, nv264, nv265);
+        m.notes = decode_notes(
+            v,
+            crate::codecs::gpu_decoder("h264"),
+            crate::codecs::gpu_decoder("h265"),
+        );
     }
     if m.audio_channels >= 4 {
         m.notes.push(format!(
@@ -386,7 +388,7 @@ mod tests {
             format: "H.264 4:2:2 10-bit".into(),
             fps: 29.97,
         };
-        let n = decode_notes(&v, true, true);
+        let n = decode_notes(&v, Some("NVIDIA"), Some("NVIDIA"));
         assert!(n[0].contains("CPU"));
         assert!(n.iter().any(|s| s.contains("4096")));
     }

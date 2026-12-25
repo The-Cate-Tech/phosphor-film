@@ -1080,11 +1080,7 @@ fn set_enum_child(el: &ges::TimelineElement, name: &str, nick: &str) {
 fn configure_encoder(el: &gst::Element, plan: &Plan) {
     let Some(f) = el.factory() else { return };
     let name = f.name();
-    let set = |k: &str, v: &str| {
-        if el.find_property(k).is_some() {
-            el.set_property_from_str(k, v);
-        }
-    };
+    let set = |k: &str, v: &str| crate::codecs::set_option(el, k, v);
     let gop = "48";
     // Every key frame a full one (IDR). Left alone, x264 and x265 answer
     // two cuts close together with an I-frame that later pictures reach
@@ -1096,7 +1092,13 @@ fn configure_encoder(el: &gst::Element, plan: &Plan) {
             ("nvh264enc" | "nvh265enc", Some(k), _) => {
                 set("rc-mode", "vbr");
                 set("bitrate", &k.to_string());
-                set("max-bitrate", &(k * 3 / 2).to_string());
+                // A Blu-ray player allows no peaks above the disc's limit.
+                let peak = if plan.extension == "m2ts" {
+                    k
+                } else {
+                    k * 3 / 2
+                };
+                set("max-bitrate", &peak.to_string());
                 set("preset", "hq");
                 set("gop-size", gop);
             }
@@ -1151,12 +1153,25 @@ fn configure_encoder(el: &gst::Element, plan: &Plan) {
                 set("speed-preset", "slow");
             }
             ("vah264enc" | "vah265enc", Some(k), _) => {
+                // Its ceiling is bitrate / target-percentage.
+                let (k, share) = if plan.extension == "m2ts" {
+                    (k * 9 / 10, 90)
+                } else {
+                    (k, 66)
+                };
                 set("rate-control", "vbr");
+                set("target-percentage", &share.to_string());
                 set("bitrate", &k.to_string());
+                set("key-int-max", gop);
             }
             ("vah264enc" | "vah265enc", None, Some(q)) => {
+                // One for each kind of frame; left alone, all but the key
+                // frames stay at 26.
                 set("rate-control", "cqp");
-                set("qpi", &q.to_string());
+                for k in ["qpi", "qpp", "qpb"] {
+                    set(k, &q.to_string());
+                }
+                set("key-int-max", gop);
             }
             _ => {}
         }
@@ -1266,6 +1281,21 @@ pub fn asked_caps(plan: &Plan) -> String {
         .replace(",level=(string)4.1", "")
 }
 
+/// The picture a graphics card encoder is fed. Left to choose, NVENC takes
+/// the timeline's picture with its transparency, converts the colours itself
+/// and labels the result BT.709. GES fixes that label after the first frame,
+/// GStreamer then wants the same label on the way in, and the export stops
+/// with "not-negotiated".
+pub fn fed_caps(plan: &Plan) -> Option<&'static str> {
+    if !crate::export::is_gpu_encoder(&plan.video_factory) {
+        return None;
+    }
+    Some(match plan.codec {
+        crate::export::Codec::Hevc10 => "video/x-raw,format=P010_10LE",
+        _ => "video/x-raw,format=NV12",
+    })
+}
+
 /// Encode half a second for real, the way an export does.
 pub fn try_encoder(factory: &str, all: &[String]) -> Result<(), String> {
     use crate::export;
@@ -1279,7 +1309,17 @@ pub fn try_encoder(factory: &str, all: &[String]) -> Result<(), String> {
         })
         .cloned()
         .collect();
-    let plan = export::plan(export::Preset::Jellyfin { hevc }, 1.0, 640, 360, &have)?;
+    try_plan(&export::plan(
+        export::Preset::Jellyfin { hevc },
+        1.0,
+        640,
+        360,
+        &have,
+    )?)
+}
+
+/// See [`try_encoder`].
+pub fn try_plan(plan: &Plan) -> Result<(), String> {
     let pipe = gst::Pipeline::new();
     pipe.connect_deep_element_added({
         let plan = plan.clone();
@@ -1287,13 +1327,13 @@ pub fn try_encoder(factory: &str, all: &[String]) -> Result<(), String> {
     });
     let e = |e: &dyn std::fmt::Display| e.to_string();
     let src = gst::parse::bin_from_description_with_name(
-        "videotestsrc num-buffers=12 ! capsfilter caps=\"video/x-raw,format=AYUV,width=640,height=360,framerate=24/1\"",
+        "videotestsrc num-buffers=12 ! capsfilter caps=\"video/x-raw,format=AYUV,width=640,height=360,framerate=24/1,colorimetry=bt601\"",
         true,
         "trial",
     )
     .map_err(|x| e(&x))?;
     let enc = gst::ElementFactory::make("encodebin")
-        .property("profile", encoding_profile(&plan))
+        .property("profile", encoding_profile(plan))
         .build()
         .map_err(|x| e(&x))?;
     let sink = gst::ElementFactory::make("fakesink")
@@ -1350,14 +1390,23 @@ pub fn encoding_profile(plan: &Plan) -> gst_pbutils::EncodingProfile {
             .build()
             .upcast();
     }
-    let video = gst_pbutils::EncodingVideoProfile::builder(&caps(&asked_caps(plan)))
+    let asked = caps(&asked_caps(plan));
+    let fed = fed_caps(plan).map(caps);
+    let mut video = gst_pbutils::EncodingVideoProfile::builder(&asked)
         .preset_name(&plan.video_factory)
         .presence(0)
         // The timeline already runs at the film's frame rate. Encodebin's
         // own videorate holds a frame back and loses it when the picture's
         // format changes between clips: a cut one frame early.
         .variable_framerate(true)
-        .build();
+        // GES sets these two on every export; the encoder trial needs them
+        // as well, or it passes what an export then fails.
+        .single_segment(true)
+        .allow_dynamic_output(false);
+    if let Some(fed) = &fed {
+        video = video.restriction(fed);
+    }
+    let video = video.build();
     gst_pbutils::EncodingContainerProfile::builder(&caps(&plan.container_caps))
         .name("phosphor-film")
         .add_profile(video)

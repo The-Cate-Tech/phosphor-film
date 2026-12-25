@@ -125,9 +125,25 @@ pub const NEEDS: &[Need] = &[
         essential: false,
     },
     Need {
+        id: "vadec",
+        title: "AMD and Intel graphics decode (VA-API)",
+        why: "The same for AMD and Intel graphics. Rocky and RHEL 10 don't ship AMD's part.",
+        elements: &["vah265dec", "vah264dec"],
+        licence: Licence::PatentedFormat,
+        essential: false,
+    },
+    Need {
+        id: "vaenc",
+        title: "AMD and Intel graphics encode (VA-API)",
+        why: "Fast exports on AMD and Intel graphics. Without it the processor makes them.",
+        elements: &["vah264enc", "vah265enc"],
+        licence: Licence::PatentedFormat,
+        essential: false,
+    },
+    Need {
         id: "swenc",
         title: "Software video encoders (x264 / x265)",
-        why: "Exports on machines without NVENC.",
+        why: "Exports without a graphics card encoder.",
         elements: &["x264enc", "x265enc"],
         licence: Licence::PatentedFormat,
         essential: false,
@@ -332,19 +348,46 @@ fn every_factory() -> Vec<String> {
 
 use gst::prelude::*;
 
-/// Prefer NVIDIA decoders when present and allowed. decodebin only picks them
-/// for streams they accept (caps), so 4:2:2 H.264 still goes to FFmpeg.
+/// Set an encoder's option if it has it and knows the value. What an AMD or
+/// Intel encoder offers depends on the driver, and GStreamer's own setter
+/// ends the program over a value it doesn't know.
+pub fn set_option(el: &gst::Element, name: &str, value: &str) {
+    let Some(spec) = el.find_property(name) else {
+        return;
+    };
+    match gst::glib::Value::deserialize_with_pspec(value, &spec) {
+        Ok(v) => el.set_property_from_value(name, &v),
+        Err(_) => eprintln!("phosphor-film: no {name}={value} here, left as it is"),
+    }
+}
+
+/// Whose graphics card decodes this ("h264" or "h265"), if any does.
+pub fn gpu_decoder(codec: &str) -> Option<&'static str> {
+    if element_exists(&format!("nv{codec}dec")) {
+        Some("NVIDIA")
+    } else if element_exists(&format!("va{codec}dec")) {
+        Some("AMD or Intel")
+    } else {
+        None
+    }
+}
+
+/// Prefer graphics card decoders when present and allowed, NVIDIA's first.
+/// decodebin only picks them for streams they accept (caps), so 4:2:2 H.264
+/// still goes to FFmpeg.
 pub fn set_gpu_decode(enabled: bool) -> Vec<String> {
     let mut changed = Vec::new();
-    for name in ["nvh265dec", "nvh264dec", "nvav1dec", "nvvp9dec"] {
-        if let Some(f) = gst::ElementFactory::find(name) {
-            let rank = if enabled {
-                gst::Rank::PRIMARY + 10
-            } else {
-                gst::Rank::NONE
-            };
-            f.set_rank(rank);
-            changed.push(name.to_string());
+    for (maker, above) in [("nv", 10), ("va", 9)] {
+        for codec in ["h265", "h264", "av1", "vp9"] {
+            let name = format!("{maker}{codec}dec");
+            if let Some(f) = gst::ElementFactory::find(&name) {
+                f.set_rank(if enabled {
+                    gst::Rank::PRIMARY + above
+                } else {
+                    gst::Rank::NONE
+                });
+                changed.push(name);
+            }
         }
     }
     changed
