@@ -236,3 +236,12 @@ Fedora (RPM Fusion), Debian and Arch have it.
 **D49 — Files are opened one at a time.** GES waits for a file in the program's
 main loop and credits it to whichever thread notices, so two threads opening
 files can end the program. `Engine::open` holds a lock.
+
+**D50 — Film advises on graphics drivers and never installs them.** An editor
+that asks for the administrator password, adds repositories or changes a kernel
+driver behaves like malware and can stop a computer from starting. So: the
+card is found from /sys, advice comes from a fixed list (`gpu.rs`), commands
+use only the distribution's package manager and RPM Fusion, and without `-y`,
+so the person sees what changes. NVIDIA's driver is never a command, always the
+official guide. A button that hands packages to GNOME Software was left out:
+on Rocky the codecs need `--allowerasing`, which it can't do.
