@@ -232,3 +232,7 @@ reproduced in tests/card.rs). H.264 from cards may be any variant of "high"
 RHEL 10 have no AMD VA-API driver (checked 2026-12-24: not in their Mesa, nor
 in EPEL or RPM Fusion for EL10), so AMD exports there use the processor.
 Fedora (RPM Fusion), Debian and Arch have it.
+
+**D49 — Files are opened one at a time.** GES waits for a file in the program's
+main loop and credits it to whichever thread notices, so two threads opening
+files can end the program. `Engine::open` holds a lock.

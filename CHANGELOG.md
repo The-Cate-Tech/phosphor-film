@@ -11,6 +11,7 @@ Phosphor Film can now be installed and updated from your software store.
 
 **Fixed**
 - H.264 exports on NVIDIA cards failed with "not-negotiated": cards were handed a picture with transparency, which they label in a way GStreamer then refuses. Each graphics card encoder is now also tried for real before Film relies on it; if one doesn't work, the processor does the job.
+- Opening several files at the same moment could end the program.
 - AMD and Intel graphics: exports and recording use the card where the system has a video driver for it (it was passed over before), at the quality asked for. Rocky and RHEL 10 don't ship AMD's video driver, so there the processor does it.
 - Blu-ray exports on NVIDIA cards stay under the disc's 40 Mbit/s limit at their peaks too.
 - Titles and captions came out far too large, up to four times on a full HD film, and the preview didn't match the export. They now take the share of the picture they say, at every size. **If you made titles in 0.2.0 or earlier, check their size:** they will look smaller.
