@@ -1296,7 +1296,7 @@ pub fn fed_caps(plan: &Plan) -> Option<&'static str> {
     })
 }
 
-/// Encode half a second for real, the way an export does.
+/// Encode a second for real, the way an export does.
 pub fn try_encoder(factory: &str, all: &[String]) -> Result<(), String> {
     use crate::export;
     let hevc = export::HEVC_FACTORIES.contains(&factory);
@@ -1327,13 +1327,16 @@ pub fn try_plan(plan: &Plan) -> Result<(), String> {
     });
     let e = |e: &dyn std::fmt::Display| e.to_string();
     let src = gst::parse::bin_from_description_with_name(
-        "videotestsrc num-buffers=12 ! capsfilter caps=\"video/x-raw,format=AYUV,width=640,height=360,framerate=24/1,colorimetry=bt601\"",
+        "videotestsrc num-buffers=24 ! capsfilter caps=\"video/x-raw,format=AYUV,width=640,height=360,framerate=24/1,colorimetry=bt601\"",
         true,
         "trial",
     )
     .map_err(|x| e(&x))?;
     let enc = gst::ElementFactory::make("encodebin")
         .property("profile", encoding_profile(plan))
+        // One picture at a time. A refusal travels back to the source, and
+        // one that has already sent everything never hears of it.
+        .property("queue-buffers-max", 1u32)
         .build()
         .map_err(|x| e(&x))?;
     let sink = gst::ElementFactory::make("fakesink")
