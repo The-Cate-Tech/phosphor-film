@@ -137,6 +137,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %changelog
 * Wed Dec 23 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.2.1-1
 - Store listing with pictures, codec help for RHEL, buildable with phosphor-release.
+- Exports work on NVIDIA cards; AMD and Intel encoders are used where present.
 - Ask for libglvnd-gles, which GTK needs and a lean Rocky may lack.
 
 * Tue Dec 22 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.2.0-1

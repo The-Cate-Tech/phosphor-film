@@ -217,7 +217,17 @@ for proxies (0.3): it would mean decoding 6K files all over.
 
 **D46 — Graphics card encoders are tried before they're trusted.** One that is
 listed can still refuse to work (driver, label, session limit). `gpu_encoders`
-encodes half a second with each, once per run, and leaves out what fails, so an
-export falls back to the processor. `--selftest` shows the result. H.264 from
-graphics cards may be any variant of "high" (`asked_caps`); x264 makes the exact
-one it's asked for.
+encodes half a second with each, once per run, with the same strict settings
+GES uses, and leaves out what fails, so an export falls back to the processor.
+`--selftest` shows the result.
+
+**D47 — Graphics card encoders get NV12 (P010 for 10-bit), never a choice.**
+Given one, NVENC takes the timeline's VUYA, labels its output BT.709, and GES
+then demands that label on the input too: "not-negotiated" (`fed_caps`,
+reproduced in tests/card.rs). H.264 from cards may be any variant of "high"
+(`asked_caps`).
+
+**D48 — Order: NVIDIA, then AMD/Intel (VA-API), then the processor.** Rocky and
+RHEL 10 have no AMD VA-API driver (checked 2026-12-24: not in their Mesa, nor
+in EPEL or RPM Fusion for EL10), so AMD exports there use the processor.
+Fedora (RPM Fusion), Debian and Arch have it.

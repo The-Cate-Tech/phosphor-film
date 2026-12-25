@@ -289,11 +289,11 @@ pub const MP3_FACTORIES: &[&str] = &["lamemp3enc", "avenc_mp3"];
 pub const H264_FACTORIES: &[&str] = &[
     "nvh264enc",
     "nvcudah264enc",
-    "x264enc",
     "vah264enc",
+    "x264enc",
     "openh264enc",
 ];
-pub const HEVC_FACTORIES: &[&str] = &["nvh265enc", "nvcudah265enc", "x265enc", "vah265enc"];
+pub const HEVC_FACTORIES: &[&str] = &["nvh265enc", "nvcudah265enc", "vah265enc", "x265enc"];
 pub const AC3_FACTORIES: &[&str] = &["avenc_ac3"];
 pub const AAC_FACTORIES: &[&str] = &["fdkaacenc", "voaacenc", "avenc_aac"];
 pub const OPUS_FACTORIES: &[&str] = &["opusenc"];

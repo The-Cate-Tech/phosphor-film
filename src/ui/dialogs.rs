@@ -1179,10 +1179,11 @@ pub fn codecs(app: &Rc<App>) {
     gpu.add(&r);
     let r = adw::ActionRow::new();
     r.set_title("Decode");
-    r.set_subtitle(if crate::codecs::element_exists("nvh265dec") {
-        "NVIDIA NVDEC available (HEVC and 8-bit H.264). 4:2:2 H.264 still decodes on the CPU on RTX 40 and older."
-    } else {
-        "No NVIDIA decoder found: decoding on the CPU."
+    r.set_subtitle(&match crate::codecs::gpu_decoder("h265") {
+        Some(maker) => format!(
+            "On the graphics card ({maker}). 4:2:2 mostly stays on the CPU: only NVIDIA's RTX 50 series and some Intel graphics can."
+        ),
+        None => "On the CPU: no graphics card decoder found.".into(),
     });
     gpu.add(&r);
     page.add(&gpu);
@@ -1236,7 +1237,7 @@ pub fn preferences(app: &Rc<App>) {
     });
     look.add(&q);
     let dec = adw::SwitchRow::new();
-    dec.set_title("Use the NVIDIA GPU to decode");
+    dec.set_title("Use the graphics card to decode");
     dec.set_active(app.state.borrow().settings.gpu_decode);
     let a = app.clone();
     dec.connect_active_notify(move |r| {

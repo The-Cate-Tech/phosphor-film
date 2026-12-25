@@ -141,6 +141,8 @@ fn main() -> ExitCode {
             for n in [
                 "nvh264dec",
                 "nvh265dec",
+                "vah264dec",
+                "vah265dec",
                 "avdec_h264",
                 "avdec_h265",
                 "avdec_prores",

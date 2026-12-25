@@ -211,6 +211,8 @@ pub fn pick_encoder(available: &[String], width: u32) -> Option<(&'static str, &
     let candidates: &[(&str, &str, u32)] = &[
         ("nvh265enc", "h265parse", 8192),
         ("nvh264enc", "h264parse", 4096),
+        ("vah265enc", "h265parse", 7680),
+        ("vah264enc", "h264parse", 4096),
         ("x264enc", "h264parse", 4096),
         ("x265enc", "h265parse", 8192),
         ("openh264enc", "h264parse", 4096),
@@ -226,11 +228,7 @@ fn configure_live_encoder(enc: &gst::Element) {
         .factory()
         .map(|f| f.name().to_string())
         .unwrap_or_default();
-    let set = |k: &str, v: &str| {
-        if enc.find_property(k).is_some() {
-            enc.set_property_from_str(k, v);
-        }
-    };
+    let set = |k: &str, v: &str| crate::codecs::set_option(enc, k, v);
     match name.as_str() {
         "nvh265enc" | "nvh264enc" => {
             set("preset", "hq");
@@ -238,6 +236,13 @@ fn configure_live_encoder(enc: &gst::Element) {
             set("const-quality", "19");
             set("bitrate", "0");
             set("gop-size", "60");
+        }
+        "vah265enc" | "vah264enc" => {
+            set("rate-control", "cqp");
+            for k in ["qpi", "qpp", "qpb"] {
+                set(k, "19");
+            }
+            set("key-int-max", "60");
         }
         "x264enc" => {
             set("speed-preset", "veryfast");
@@ -580,6 +585,11 @@ mod tests {
         assert_eq!(
             pick_encoder(&av(&["nvh264enc", "h264parse", "x264enc"]), 1920),
             Some(("nvh264enc", "h264parse"))
+        );
+        // AMD and Intel.
+        assert_eq!(
+            pick_encoder(&av(&["vah264enc", "h264parse", "x264enc"]), 1920),
+            Some(("vah264enc", "h264parse"))
         );
         // 5106 wide: H.264 can't, so HEVC.
         assert_eq!(

@@ -14,10 +14,12 @@ the machine. Nothing here is a guess; untested things are listed as untested.
   film with a title and captions was exported and looked at.
 - Dennis ran `--selftest` on Petra (RTX 4070 Ti Super) with 0.2.0: GPU grade,
   NVDEC and NVENC are all found.
-- 2026-12-24, Petra (RTX 4070 Ti Super): the release build stopped at the four
-  export tests, the first ever run with NVENC. Reproduced without a card by
-  giving a stream the flags cards write, fixed, and kept as a test. Still to
-  confirm on the card itself.
+- 2026-12-24, Petra (RTX 4070 Ti Super): the release build stopped twice at the
+  four export tests, the first ever run with NVENC. The first fix (4f5aeac) was
+  for the wrong cause. The real one (D47) is reproduced without a card in
+  tests/card.rs, same error at the same element. Still to confirm on the card.
+- AMD: written from GStreamer's source and never run on an AMD card. To try on
+  the NAS (Ryzen 8700G): `--selftest`, preview, an export.
 - Not tested: RHEL itself, including the RHEL codec commands, which follow
   Red Hat's and EPEL's instructions; and everything in the list below.
 
@@ -38,6 +40,7 @@ and the Flatpak were last run for 0.1.1, not for 0.2 (docs/ROADMAP.md).
 | library | edits (3,600 random ones too), captions, looks, lenses, export plans, project files | 121 |
 | `look` | exports a film and looks at its pictures and sound: cuts, transitions, speed, green screen, titles, captions, crop, shapes, dubbing, exact frames, another frame rate | 14 |
 | `exports` | MP4, AVI, GIF, sound only; sizes; stopping; never overwriting a source | 5 |
+| `card` | exports through a stand-in for a graphics card encoder, and the trial that decides whether to use one | 3 |
 | `engine`, `capture` | clap sync, desqueeze, keep recorded pixels, recording | 7 |
 | `ears`, `brain`, `raw` | captions, assistant and RAW stills. Skip themselves unless given a model or files | 3 |
 
@@ -105,8 +108,8 @@ Real NVIDIA GPU (NVDEC/NVENC, GL grade on hardware), real S5II files,
 microphone recording, Wayland/X11 desktop interaction. That's the manual list.
 
 ## Manual checklist (Petra, before tagging)
-1. `phosphor-film --selftest`: GPU grade "works", nvh264dec/nvh265dec/nvh264enc/nvh265enc "yes".
-2. Drag in an S5II HEVC 10-bit clip: info says "Decoded on the GPU". Scrub the ruler: smooth.
+1. `phosphor-film --selftest`: GPU grade "works", nvh264dec/nvh265dec "yes", nvh264enc/nvh265enc "works".
+2. Drag in an S5II HEVC 10-bit clip: info says "Decoded on the graphics card". Scrub the ruler: smooth.
 3. Drag in an H.264 4:2:2 ALL-I clip: info explains CPU decode. Try preview 540p.
 4. Drag across 2 s, Delete: gap closes on every track. Undo. Cut, move playhead, Paste.
 5. Right-click empty Video lane → Add clip/image → a PNG: gap opens and fills. Drag its green edge: length label follows; release; later clips move.
