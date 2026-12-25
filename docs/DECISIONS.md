@@ -217,8 +217,9 @@ for proxies (0.3): it would mean decoding 6K files all over.
 
 **D46 — Graphics card encoders are tried before they're trusted.** One that is
 listed can still refuse to work (driver, label, session limit). `gpu_encoders`
-encodes half a second with each, once per run, with the same strict settings
-GES uses, and leaves out what fails, so an export falls back to the processor.
+encodes a second with each, once per run, one picture at a time and with the
+strict settings GES uses, and leaves out what fails, so an export falls back to
+the processor.
 `--selftest` shows the result.
 
 **D47 — Graphics card encoders get NV12 (P010 for 10-bit), never a choice.**
