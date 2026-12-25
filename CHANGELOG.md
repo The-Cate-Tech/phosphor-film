@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 — not released yet
+
+**New**
+- **Your graphics card**, in the Codecs and GPU window: Film finds the maker (or you pick it), says whether it's fully used, and if not, what to do on your system. It opens by itself once, only if your card could do more. Film never installs a driver or asks for your password.
+
 ## 0.2.1 — 2026-12-23
 
 Phosphor Film can now be installed and updated from your software store.

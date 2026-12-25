@@ -8,6 +8,7 @@ use crate::project::TrackRef;
 use adw::prelude::*;
 use gst::prelude::*;
 use gtk::{gio, glib};
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -1080,6 +1081,130 @@ pub fn offer_recovery(app: &Rc<App>, r: crate::autosave::Recovered) {
 
 // ---------------------------------------------------------------- codecs
 
+/// Pick the card's maker (the one found is picked already) and get advice
+/// for it on this distribution. Film shows commands; it never runs them.
+fn graphics_card(app: &Rc<App>) -> adw::PreferencesGroup {
+    use crate::gpu;
+    let found = gpu::detect();
+    let distro = crate::codecs::detect_distro();
+    let group = adw::PreferencesGroup::new();
+    group.set_title("Your graphics card");
+    let names: Vec<&str> = gpu::MAKERS.iter().map(|m| m.label()).collect();
+    let pick = adw::ComboRow::new();
+    pick.set_title("Made by");
+    pick.set_subtitle(if found.is_empty() {
+        "Film found none it knows"
+    } else {
+        "Film found this one; change it if that's wrong"
+    });
+    pick.set_model(Some(&gtk::StringList::new(&names)));
+    let first = found.first().copied().unwrap_or(gpu::Maker::Other);
+    let at = gpu::MAKERS.iter().position(|m| *m == first).unwrap_or(3);
+    pick.set_selected(at as u32);
+    group.add(&pick);
+
+    let advice = adw::ActionRow::new();
+    advice.set_subtitle_lines(0);
+    group.add(&advice);
+    let guide = gtk::Button::with_label("Open the guide");
+    let copy = gtk::Button::with_label("Copy commands");
+    for b in [&guide, &copy] {
+        b.set_valign(gtk::Align::Center);
+        b.set_visible(false);
+        advice.add_suffix(b);
+    }
+    let cmds = gtk::Label::new(None);
+    cmds.set_selectable(true);
+    cmds.set_wrap(true);
+    cmds.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    cmds.set_xalign(0.0);
+    cmds.add_css_class("phosphor-readout");
+    cmds.add_css_class("card");
+    cmds.set_margin_top(8);
+    // Room inside the card, around the text.
+    cmds.add_css_class("pf-commands");
+    cmds.set_visible(false);
+    group.add(&cmds);
+
+    let page_url: Rc<Cell<Option<&'static str>>> = Rc::default();
+    let u = page_url.clone();
+    let a = app.clone();
+    guide.connect_clicked(move |_| {
+        if let Some(u) = u.get() {
+            gtk::UriLauncher::new(u).launch(Some(&a.w().window), gio::Cancellable::NONE, |_| {});
+        }
+    });
+    let c = cmds.clone();
+    copy.connect_clicked(move |b| b.clipboard().set_text(&c.text()));
+
+    let latest: Rc<Cell<u32>> = Rc::default();
+    let show = move |maker: gpu::Maker| {
+        advice.set_title("Checking…");
+        advice.set_subtitle("");
+        for w in [
+            guide.upcast_ref::<gtk::Widget>(),
+            copy.upcast_ref(),
+            cmds.upcast_ref(),
+        ] {
+            w.set_visible(false);
+        }
+        let (advice, guide, copy, cmds) =
+            (advice.clone(), guide.clone(), copy.clone(), cmds.clone());
+        let page_url = page_url.clone();
+        // The latest choice wins if someone switches while this one checks.
+        let turn = latest.get() + 1;
+        latest.set(turn);
+        let latest = latest.clone();
+        glib::spawn_future_local(async move {
+            let s = gio::spawn_blocking(move || gpu::state(maker))
+                .await
+                .unwrap_or_default();
+            if latest.get() != turn {
+                return;
+            }
+            let got = gpu::advise(maker, distro, s);
+            advice.set_title(got.title);
+            let mut text = got.text;
+            if !got.commands.is_empty() {
+                text.push_str(" To add it, paste these into a terminal, then start Film again.");
+            }
+            advice.set_subtitle(&glib::markup_escape_text(&text));
+            page_url.set(got.guide);
+            guide.set_visible(got.guide.is_some());
+            cmds.set_text(&got.commands.join("\n"));
+            cmds.set_visible(!got.commands.is_empty());
+            copy.set_visible(!got.commands.is_empty());
+        });
+    };
+    show(first);
+    pick.connect_selected_notify(move |r| {
+        if let Some(m) = gpu::MAKERS.get(r.selected() as usize) {
+            show(*m);
+        }
+    });
+    group
+}
+
+/// At the first start only, and only if this computer's card could do more.
+pub fn offer_card_advice(app: &Rc<App>) {
+    let a = app.clone();
+    glib::spawn_future_local(async move {
+        let wanted = gio::spawn_blocking(|| {
+            let Some(m) = crate::gpu::detect().first().copied() else {
+                return false;
+            };
+            let distro = crate::codecs::detect_distro();
+            crate::gpu::advise(m, distro, crate::gpu::state(m)).wants_action()
+        })
+        .await
+        .unwrap_or(false);
+        a.state.borrow_mut().settings.seen_card_advice = true;
+        if wanted {
+            codecs(&a);
+        }
+    });
+}
+
 pub fn codecs(app: &Rc<App>) {
     let dlg = adw::PreferencesDialog::new();
     dlg.set_title("Codecs and GPU");
@@ -1091,6 +1216,7 @@ pub fn codecs(app: &Rc<App>) {
          command into a terminal yourself. Film never installs or downloads codecs.",
     ));
     page.add(&intro);
+    page.add(&graphics_card(app));
     let group = adw::PreferencesGroup::new();
     group.set_title("What this machine can do");
     let mut needs_install = false;

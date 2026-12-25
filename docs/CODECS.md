@@ -75,3 +75,15 @@ sudo dnf install -y gstreamer1-plugin-libav gstreamer1-plugins-bad-freeworld gst
 **Flatpak:** `flatpak install flathub org.freedesktop.Platform.codecs-extra//25.08`
 
 Check any time: `phosphor-film --check-codecs`.
+
+## Graphics card drivers
+
+The Codecs and GPU window finds the card and shows this advice
+(package names checked 2026-12-24):
+
+| | NVIDIA | AMD | Intel |
+|---|---|---|---|
+| Rocky / RHEL 10 | official guide | nothing available: processor | `intel-media-driver` (RPM Fusion nonfree) |
+| Fedora | RPM Fusion's guide | `mesa-va-drivers-freeworld` (RPM Fusion) | `intel-media-driver` (RPM Fusion nonfree) |
+| Debian | Debian's guide | `mesa-va-drivers` | `intel-media-va-driver` |
+| Arch | Arch's guide | `mesa gst-plugin-va` | `intel-media-driver gst-plugin-va` |

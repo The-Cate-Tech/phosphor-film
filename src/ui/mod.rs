@@ -615,14 +615,23 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
             app.import(vec![p], TrackRef::Video, 0.0);
         }
     }
+    let mut shown = false;
     if !app.state.borrow().settings.seen_codec_notice {
         let missing = crate::codecs::check()
             .iter()
             .any(|s| s.need.essential && !s.satisfied());
         if missing {
             dialogs::codecs(&app);
+            shown = true;
         }
         app.state.borrow_mut().settings.seen_codec_notice = true;
+    }
+    // The codecs window has the card in it too: one window is enough.
+    let seen = app.state.borrow().settings.seen_card_advice;
+    if shown {
+        app.state.borrow_mut().settings.seen_card_advice = true;
+    } else if !seen {
+        dialogs::offer_card_advice(&app);
     }
 }
 

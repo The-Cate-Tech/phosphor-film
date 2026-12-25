@@ -18,6 +18,7 @@ pub mod engines;
 pub mod export;
 pub mod fx;
 pub mod fxelement;
+pub mod gpu;
 pub mod grade;
 pub mod gstplugin;
 pub mod icons;
