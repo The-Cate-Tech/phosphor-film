@@ -17,7 +17,9 @@ the machine. Nothing here is a guess; untested things are listed as untested.
 - 2026-12-24, Petra (RTX 4070 Ti Super): the release build stopped twice at the
   four export tests, the first ever run with NVENC. The first fix (4f5aeac) was
   for the wrong cause. The real one (D47) is reproduced without a card in
-  tests/card.rs, same error at the same element. Still to confirm on the card.
+  tests/card.rs, same error at the same element. Confirmed on the card with
+  756f91b: all engine and export tests pass with NVENC. That run then stopped on
+  a crash in GES when two threads open files at once (tests/threads.rs).
 - AMD: written from GStreamer's source and never run on an AMD card. To try on
   the NAS (Ryzen 8700G): `--selftest`, preview, an export.
 - Not tested: RHEL itself, including the RHEL codec commands, which follow
@@ -41,6 +43,7 @@ and the Flatpak were last run for 0.1.1, not for 0.2 (docs/ROADMAP.md).
 | `look` | exports a film and looks at its pictures and sound: cuts, transitions, speed, green screen, titles, captions, crop, shapes, dubbing, exact frames, another frame rate | 14 |
 | `exports` | MP4, AVI, GIF, sound only; sizes; stopping; never overwriting a source | 5 |
 | `card` | exports through a stand-in for a graphics card encoder, and the trial that decides whether to use one | 3 |
+| `threads` | files opened from six threads at once | 1 |
 | `engine`, `capture` | clap sync, desqueeze, keep recorded pixels, recording | 7 |
 | `ears`, `brain`, `raw` | captions, assistant and RAW stills. Skip themselves unless given a model or files | 3 |
 

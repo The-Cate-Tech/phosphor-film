@@ -328,6 +328,11 @@ impl Engine {
         if self.bad.contains(uri) {
             return Err("this file can't be opened".into());
         }
+        // One at a time. GES waits for the file in the program's main loop,
+        // and with two threads in there, one picks up the other's file; GES
+        // then counts wrong and ends the program (tests/threads.rs).
+        static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
         ges::UriClip::new(uri).map_err(|e| e.to_string())
     }
 
