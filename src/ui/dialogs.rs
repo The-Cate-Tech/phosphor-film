@@ -343,8 +343,8 @@ pub fn save_lens(app: &Rc<App>, d: &crate::desqueeze::Desqueeze) {
     bx.append(&name);
     bx.append(&notes);
     bx.append(&gtk::Label::new(Some(&format!(
-        "{:.2}x · covers {} · trims {:.0}% corners",
-        d.factor,
+        "{} · covers {} · trims {:.0}% corners",
+        crate::desqueeze::times(d.factor),
         d.lens_coverage.label(),
         d.vignette_crop * 100.0
     ))));
@@ -1095,7 +1095,7 @@ fn graphics_card(app: &Rc<App>) -> adw::PreferencesGroup {
     pick.set_subtitle(if found.is_empty() {
         "Film found none it knows"
     } else {
-        "Film found this one; change it if that's wrong"
+        "Found by Film, which checks it at every start"
     });
     pick.set_model(Some(&gtk::StringList::new(&names)));
     let first = found.first().copied().unwrap_or(gpu::Maker::Other);
@@ -1185,22 +1185,32 @@ fn graphics_card(app: &Rc<App>) -> adw::PreferencesGroup {
     group
 }
 
-/// At the first start only, and only if this computer's card could do more.
-pub fn offer_card_advice(app: &Rc<App>) {
+/// At every start: is the card still fully used, and are the codecs there?
+/// Something new opens the window (a driver can break with any system
+/// update). Something you already saw is a short message. Fine is silent.
+pub fn check_computer(app: &Rc<App>) {
     let a = app.clone();
     glib::spawn_future_local(async move {
-        let wanted = gio::spawn_blocking(|| {
-            let Some(m) = crate::gpu::detect().first().copied() else {
-                return false;
-            };
-            let distro = crate::codecs::detect_distro();
-            crate::gpu::advise(m, distro, crate::gpu::state(m)).wants_action()
-        })
-        .await
-        .unwrap_or(false);
-        a.state.borrow_mut().settings.seen_card_advice = true;
-        if wanted {
+        let found = gio::spawn_blocking(crate::gpu::problems)
+            .await
+            .unwrap_or_default();
+        let now = found.join("; ");
+        let news = a.state.borrow().settings.last_check != now;
+        // Never on top of a question that's open. What couldn't be shown
+        // isn't marked as seen, so it comes up at the next start.
+        let free = a.w().window.visible_dialog().is_none();
+        if news && (found.is_empty() || free) {
+            let mut s = a.state.borrow_mut();
+            s.settings.last_check = now.clone();
+            s.settings.save();
+        }
+        if found.is_empty() {
+            return;
+        }
+        if news && free {
             codecs(&a);
+        } else {
+            a.toast_codecs(&now);
         }
     });
 }
@@ -1413,8 +1423,8 @@ pub fn preferences(app: &Rc<App>) {
         let row = adw::ActionRow::new();
         row.set_title(&l.name);
         row.set_subtitle(&format!(
-            "{:.2}x · {} · {}",
-            l.factor,
+            "{} · {} · {}",
+            crate::desqueeze::times(l.factor),
             l.coverage.label(),
             l.notes
         ));
@@ -1478,7 +1488,7 @@ pub async fn ask_lens(
     w: u32,
     h: u32,
 ) -> Option<(crate::desqueeze::Desqueeze, bool)> {
-    use crate::desqueeze::{Coverage, Desqueeze, Lens};
+    use crate::desqueeze::{choices, Choice, Coverage, Desqueeze};
     let dlg = adw::AlertDialog::new(
         Some("Shot with an anamorphic lens?"),
         Some(&format!(
@@ -1487,24 +1497,18 @@ pub async fn ask_lens(
             w as f64 / h.max(1) as f64
         )),
     );
-    let mine = app.state.borrow().settings.lenses.len();
-    let lenses: Vec<Lens> = app.lenses();
-    let factors = [1.25, 1.33, 1.35, 1.5, 1.55, 1.6, 1.65, 1.8, 2.0];
-    let mut items: Vec<String> = vec!["Normal lens (no squeeze)".into()];
-    items.extend(
-        lenses
-            .iter()
-            .map(|l| format!("{} ({:.2}x, {})", l.name, l.factor, l.coverage.label())),
-    );
-    items.extend(factors.iter().map(|f| format!("{f:.2}x anamorphic")));
+    let mine = app.state.borrow().settings.lenses.clone();
+    let menu = choices(&mine);
+    let items: Vec<String> = menu.iter().map(|c| c.label()).collect();
     let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
     let choice = gtk::DropDown::from_strings(&refs);
     // Your own lens if you've saved one, else plain 1.33x, the usual one.
-    choice.set_selected(if mine == 0 {
-        lenses.len() as u32 + 2
+    let usual = if mine.is_empty() {
+        menu.iter().position(|c| *c == Choice::Factor(1.33))
     } else {
-        1
-    });
+        Some(1)
+    };
+    choice.set_selected(usual.unwrap_or(0) as u32);
     let area = gtk::DropDown::from_strings(&["Shot full frame", "Shot Super 35 / APS-C"]);
     let all = gtk::CheckButton::with_label("Use this lens for every new clip in this project");
     all.set_active(true);
@@ -1525,18 +1529,13 @@ pub async fn ask_lens(
     } else {
         Coverage::FullFrame
     };
-    let i = choice.selected() as usize;
-    let d = if i == 0 {
-        Desqueeze::default()
-    } else if i <= lenses.len() {
-        lenses[i - 1].to_desqueeze(footage)
-    } else {
-        Desqueeze {
-            factor: factors[i - 1 - lenses.len()],
-            lens_coverage: footage,
-            footage_area: footage,
-            ..Default::default()
-        }
+    let mut d = Desqueeze {
+        lens_coverage: footage,
+        footage_area: footage,
+        ..Default::default()
     };
+    if let Some(c) = menu.get(choice.selected() as usize) {
+        c.apply(&mut d);
+    }
     Some((d, all.is_active()))
 }

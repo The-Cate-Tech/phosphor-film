@@ -1,9 +1,19 @@
 # Changelog
 
-## 0.2.2 — not released yet
+## 0.2.2 — 2026-12-27
+
+Anamorphic made easier, and Film looks after your graphics card.
 
 **New**
-- **Your graphics card**, in the Codecs and GPU window: Film finds the maker (or you pick it), says whether it's fully used, and if not, what to do on your system. It opens by itself once, only if your card could do more. Film never installs a driver or asks for your password.
+- **Scale for this lens**: one menu at the top of every video clip. Pick the lens and Film sets the squeeze, what the lens covers and the corner trim, and the film takes the new shape. Your own lenses come first, then Sirui's, then plain numbers.
+- **Measure it from this clip**: put an oval around something round, press Snap to edges, and Film works out the lens's real squeeze. For odd lenses, and for ones that aren't quite what's printed on them. Save the result as one of My lenses.
+- **Your graphics card**, in the Codecs and GPU window: Film finds the maker (or you pick it), says whether it's fully used, and if not, what to do on your system. Film never installs a driver or asks for your password.
+- The card and the codecs are checked at every start. Something new opens that window, something you've already seen is a short message, and if all is well you see nothing.
+
+**Fixed**
+- A squeeze typed in by hand showed as "Off" in the menu.
+- Picking a lens threw away the clip's "Crop to" setting.
+- Squeezes can have three digits (1.575x).
 
 ## 0.2.1 — 2026-12-23
 

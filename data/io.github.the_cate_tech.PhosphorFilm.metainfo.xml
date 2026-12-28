@@ -61,6 +61,11 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.2.2" date="2026-12-27">
+      <description>
+        <p>Anamorphic made easier: pick your lens from one menu at the top of a clip, or measure its real squeeze from something round in the picture. Film now checks your graphics card and codecs at every start and says what to do if something is missing.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-23">
       <description>
         <p>Now in the Phosphor software repository, so it installs and updates with the rest of your system. The Codecs window gives the right steps on Red Hat Enterprise Linux.</p>

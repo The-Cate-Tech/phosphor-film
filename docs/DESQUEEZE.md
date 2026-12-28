@@ -8,12 +8,24 @@ camera records it squeezed; Film stretches it back.
 | Setting | What it means |
 |---|---|
 | **Shot in** | The camera's image area for this clip: Full frame, or Super 35 / APS-C (the Lumix APS-C crop, 1.5×). |
-| **Lens covers** | What the lens's image circle covers. Picks the preset list and drives the auto-crop below. |
-| **Squeeze** | Off, a preset, or one of *My lenses*. FF presets: 1.25, 1.33, 1.5, 1.6, 1.65, 1.8, 2.0. S35 presets: 1.33, 1.35, 1.5, 1.55, 1.6, 1.8, 2.0. |
-| **Exact factor** | Anything from 1.01× to 3.00× in 0.01 steps, for odd lenses, adapters and projection lenses. |
+| **Lens covers** | What the lens's image circle covers. Drives the auto-crop below. A Super 35 lens that covers more: set Full frame and trim by hand. |
+| **Scale for this lens** | The menu at the top of the clip: normal lens, *Measure it*, *My lenses*, Sirui's lenses, plain factors. Sets the squeeze, *Lens covers* and the corner trim together. |
+| **Exact squeeze** | Anything from 1.01× to 3.00× in 0.005 steps, for odd lenses, adapters and projection lenses. |
 | **Make it** | *Wider* keeps every recorded line (normal). *Shorter* keeps the recorded width (smaller files). |
 | **Crop to** | Trim the result to a delivery shape: 2.76, 2.40, 2.39, 2.35, 2:1, 1.85, 16:9. |
 | **Trim dark corners** | 0–40% for lenses that vignette a little. |
+
+## Measuring a lens
+The number on a lens is rounded, and some change up close. To find the real one:
+
+1. Film something round, flat on to the camera, near the middle of the frame,
+   at the distance you usually work: a plate, a lens cap, a ball.
+2. Put the playhead on a sharp frame and pick **Measure it from this clip…**
+3. Drag the oval's sides close to its edge, press **Snap to edges**, check it
+   sits right, then **Use and save the lens…**
+
+A plate seen at an angle is an oval already and gives a wrong number.
+If your lens changes with distance, save one entry for near and one for far.
 
 ## The maths (`desqueeze.rs`)
 

@@ -25,6 +25,7 @@ pub mod icons;
 pub mod library;
 pub mod lookbin;
 pub mod lut;
+pub mod measure;
 pub mod media;
 pub mod narration;
 pub mod project;

@@ -245,3 +245,19 @@ use only the distribution's package manager and RPM Fusion, and without `-y`,
 so the person sees what changes. NVIDIA's driver is never a command, always the
 official guide. A button that hands packages to GNOME Software was left out:
 on Rocky the codecs need `--allowerasing`, which it can't do.
+
+**D51 — One lens menu, always in sight** (`desqueeze::choices`), the same list
+on the clip, on import and for the capture card. Picking a line sets
+everything the lens decides and nothing the clip or film decides.
+
+**D52 — Measuring beats a list of lenses.** Printed factors are rounded: an
+owner who measured a Sirui 35mm "1.6x" got 1.575x, and Sirui says the Venus
+squeeze shifts a little up close. So the list keeps the makers' numbers, and
+`measure.rs` finds the real one from a round thing in the picture. By hand
+alone it was 2% out (1.54x for 1.575x: one screen pixel per side), hence Snap
+to edges, which looks for the strongest edge around the oval at up to 2400
+pixels wide. One factor per clip: drift within a shot isn't corrected.
+
+**D53 — The computer is checked at every start,** because a system update can
+break a driver any day. The last result is kept: only a change opens a
+window, so nobody is nagged daily about a card they've decided to leave.

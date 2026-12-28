@@ -1251,7 +1251,7 @@ fn tags_of(c: &Clip) -> Vec<String> {
         t.push("graded".into());
     }
     if c.desqueeze.factor > 1.0 {
-        t.push(format!("{:.2}x", c.desqueeze.factor));
+        t.push(crate::desqueeze::times(c.desqueeze.factor));
     }
     if c.fx.spatial.is_active() || c.fx.motion != crate::fx::Motion::None {
         t.push("effects".into());

@@ -3,6 +3,17 @@
 Two parts: what was really run for 0.2.0, and what still needs a person at
 the machine. Nothing here is a guess; untested things are listed as untested.
 
+# 0.2.2 record (2026-12-27)
+- Every automated test on Rocky 10. The measuring tests use a drawn ball with
+  noise and soft edges: Snap to edges finds 1.33, 1.575, 1.6, 1.8 and 2.0
+  within 0.01.
+- By mouse, on a video of a ball squeezed 1.575x: a rough oval read 1.445x,
+  Snap to edges made it 1.575x, and the ball came out round.
+- The start check on a system with its codecs taken away: window at the first
+  start, short message at the second, silence once they're back.
+- Not tested: real footage from any lens, a computer whose card is missing its
+  driver, clips filmed upright.
+
 # 0.2.1 record (2026-12-23)
 - `phosphor-release` was run start to finish on Rocky 10, with only GitHub's
   release step faked: every test, tarballs, AppImage, RPM.

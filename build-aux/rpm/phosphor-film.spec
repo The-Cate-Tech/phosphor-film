@@ -23,7 +23,7 @@
 %global __requires_exclude ^libges-1\\.0\\.so.*$
 
 Name:           phosphor-film
-Version:        0.2.1
+Version:        0.2.2
 Release:        1%{?dist}
 Summary:        Edit video from real cameras
 License:        GPL-3.0-or-later AND LGPL-2.1-or-later AND MPL-2.0 AND MIT AND Apache-2.0 AND BSD-3-Clause AND Unicode-3.0
@@ -135,6 +135,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_datadir}/icons/hicolor/*/apps/%{app_id}.*
 
 %changelog
+* Sun Dec 27 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.2.2-1
+- One lens menu, and a tool that measures a lens's real squeeze from a clip.
+- Graphics card and codecs are checked at every start.
+
 * Wed Dec 23 2026 Dennis Walter Godowsky <328848235+The-Cate-Tech@users.noreply.github.com> - 0.2.1-1
 - Store listing with pictures, codec help for RHEL, buildable with phosphor-release.
 - Exports work on NVIDIA cards; AMD and Intel encoders are used where present.

@@ -235,6 +235,25 @@ fn generic() -> Advice {
     }
 }
 
+/// What's wrong on this computer that the person can fix, in a few words
+/// each. Run at every start, off the window's thread: it tries the card.
+pub fn problems() -> Vec<String> {
+    let mut found = Vec::new();
+    if let Some(m) = detect().first().copied() {
+        let a = advise(m, crate::codecs::detect_distro(), state(m));
+        if a.wants_action() {
+            found.push(format!("Graphics card: {}", a.title));
+        }
+    }
+    if crate::codecs::check()
+        .iter()
+        .any(|s| s.need.essential && !s.satisfied())
+    {
+        found.push("Some camera files need a codec".into());
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

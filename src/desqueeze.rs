@@ -81,13 +81,78 @@ impl Default for Desqueeze {
 pub const MIN_FACTOR: f64 = 1.01;
 pub const MAX_FACTOR: f64 = 3.0;
 
-/// Factors offered as one-tap presets for each coverage. Generic by factor
-/// on purpose: "My lenses" holds named lenses.
-pub fn preset_factors(c: Coverage) -> &'static [f64] {
-    match c {
-        Coverage::FullFrame => &[1.25, 1.33, 1.5, 1.6, 1.65, 1.8, 2.0],
-        Coverage::Super35 => &[1.33, 1.35, 1.5, 1.55, 1.6, 1.8, 2.0],
+/// Plain factors for the lens menus, for lenses without a name here.
+pub const FACTORS: &[f64] = &[1.25, 1.33, 1.35, 1.5, 1.55, 1.6, 1.65, 1.8, 2.0];
+
+/// "1.60x", or "1.575x" where the third digit matters.
+pub fn times(f: f64) -> String {
+    let t = format!("{f:.3}");
+    format!("{}x", t.strip_suffix('0').unwrap_or(&t))
+}
+
+/// One line of a lens menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Choice {
+    Off,
+    Lens(Lens),
+    Factor(f64),
+}
+
+/// The lens menu: off, your own lenses, the ones Film knows, plain factors.
+pub fn choices(mine: &[Lens]) -> Vec<Choice> {
+    let mut v = vec![Choice::Off];
+    v.extend(mine.iter().cloned().map(Choice::Lens));
+    v.extend(known_lenses().into_iter().map(Choice::Lens));
+    v.extend(FACTORS.iter().map(|f| Choice::Factor(*f)));
+    v
+}
+
+impl Choice {
+    pub fn label(&self) -> String {
+        match self {
+            Choice::Off => "Normal lens (no squeeze)".into(),
+            Choice::Lens(l) if l.name.contains(&times(l.factor)) => l.name.clone(),
+            Choice::Lens(l) => format!("{} · {}", l.name, times(l.factor)),
+            Choice::Factor(f) => format!("Any {} lens", times(*f)),
+        }
     }
+
+    /// Set a clip up for this lens. How it was shot and what it's cropped
+    /// to are about the clip and the film, so they stay.
+    pub fn apply(&self, d: &mut Desqueeze) {
+        match self {
+            Choice::Off => {
+                d.factor = 1.0;
+                d.lens_name = None;
+                d.lens_coverage = d.footage_area;
+                d.vignette_crop = 0.0;
+            }
+            Choice::Lens(l) => {
+                d.factor = l.factor;
+                d.lens_name = Some(l.name.clone());
+                d.lens_coverage = l.coverage;
+                d.vignette_crop = l.vignette_crop;
+            }
+            Choice::Factor(f) => {
+                d.factor = *f;
+                d.lens_name = None;
+            }
+        }
+    }
+
+    fn is(&self, d: &Desqueeze) -> bool {
+        let same = |f: f64| (f - d.factor).abs() < 0.0005;
+        match self {
+            Choice::Off => d.factor <= 1.0,
+            Choice::Lens(l) => d.lens_name.as_ref() == Some(&l.name) && same(l.factor),
+            Choice::Factor(f) => d.lens_name.is_none() && same(*f),
+        }
+    }
+}
+
+/// Which line a clip is on. None: a factor of its own.
+pub fn chosen(menu: &[Choice], d: &Desqueeze) -> Option<usize> {
+    menu.iter().position(|c| c.is(d))
 }
 
 /// Delivery shapes offered for "crop to".
@@ -214,15 +279,16 @@ impl Desqueeze {
         let mut w = Vec::new();
         if self.s35_lens_on_ff() {
             w.push(
-                "This lens covers Super 35 but the clip was shot full frame. \
-                 Film keeps the centre Super 35 area so the dark corners are cut off."
+                "This lens covers Super 35 but the clip was shot full frame, so Film \
+                 scales up the centre Super 35 area, without the dark corners. If your \
+                 lens covers more, set \u{201c}Lens covers\u{201d} to Full frame and trim by hand."
                     .to_string(),
             );
         }
         if self.factor > 1.0 && !(MIN_FACTOR..=MAX_FACTOR).contains(&self.factor) {
             w.push(format!(
-                "{:.2}x is outside the {MIN_FACTOR:.2}x to {MAX_FACTOR:.2}x range Film supports.",
-                self.factor
+                "{} is outside the {MIN_FACTOR:.2}x to {MAX_FACTOR:.2}x range Film supports.",
+                times(self.factor)
             ));
         }
         w
@@ -346,6 +412,43 @@ mod tests {
         let d = l[0].to_desqueeze(Coverage::FullFrame);
         let g = d.geometry(5952, 3968);
         assert!((g.aspect() - 1.5 * 1.33).abs() < 0.01, "{}", g.aspect());
+    }
+
+    #[test]
+    fn the_menu_shows_what_a_clip_has() {
+        let mine = [Lens {
+            name: "My odd one".into(),
+            factor: 1.575,
+            coverage: Coverage::Super35,
+            vignette_crop: 0.05,
+            notes: String::new(),
+        }];
+        let menu = choices(&mine);
+        assert_eq!(menu[1].label(), "My odd one · 1.575x");
+        // Every line, once picked, is the line shown.
+        for (i, c) in menu.iter().enumerate() {
+            let mut d = Desqueeze {
+                crop_to_aspect: Some(2.39),
+                ..Default::default()
+            };
+            c.apply(&mut d);
+            assert_eq!(chosen(&menu, &d), Some(i), "{}", c.label());
+            assert_eq!(d.crop_to_aspect, Some(2.39));
+        }
+        // A factor of its own isn't "no squeeze".
+        let mut d = Desqueeze {
+            factor: 1.47,
+            ..Default::default()
+        };
+        assert_eq!(chosen(&menu, &d), None);
+        // Off leaves nothing behind.
+        menu[1].apply(&mut d);
+        menu[0].apply(&mut d);
+        assert_eq!(d, Desqueeze::default());
+        assert_eq!(
+            (times(1.6), times(1.33), times(1.575)),
+            ("1.60x".into(), "1.33x".into(), "1.575x".into())
+        );
     }
 
     #[test]

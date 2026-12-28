@@ -13,6 +13,7 @@
 pub mod capture_window;
 pub mod dialogs;
 pub mod inspector;
+pub mod measure_window;
 pub mod timeline_view;
 pub mod tools;
 pub use inspector::labelled as inspector_labelled;
@@ -615,24 +616,7 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
             app.import(vec![p], TrackRef::Video, 0.0);
         }
     }
-    let mut shown = false;
-    if !app.state.borrow().settings.seen_codec_notice {
-        let missing = crate::codecs::check()
-            .iter()
-            .any(|s| s.need.essential && !s.satisfied());
-        if missing {
-            dialogs::codecs(&app);
-            shown = true;
-        }
-        app.state.borrow_mut().settings.seen_codec_notice = true;
-    }
-    // The codecs window has the card in it too: one window is enough.
-    let seen = app.state.borrow().settings.seen_card_advice;
-    if shown {
-        app.state.borrow_mut().settings.seen_card_advice = true;
-    } else if !seen {
-        dialogs::offer_card_advice(&app);
-    }
+    dialogs::check_computer(&app);
 }
 
 /// Frame lines over the viewer: where a delivery crop would fall inside
@@ -815,6 +799,16 @@ impl App {
             old.dismiss();
         }
         w.toasts.add_toast(t);
+    }
+
+    /// A message with a button that opens the codecs and card window.
+    pub fn toast_codecs(self: &Rc<Self>, msg: &str) {
+        let t = adw::Toast::new(msg);
+        t.set_timeout(8);
+        t.set_button_label(Some("Show"));
+        let a = self.clone();
+        t.connect_button_clicked(move |_| dialogs::codecs(&a));
+        self.w().toasts.add_toast(t);
     }
 
     pub fn toast(&self, msg: &str) {

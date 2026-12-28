@@ -33,10 +33,8 @@ pub struct Settings {
     pub chat_model: Option<String>,
     pub speech_model: Option<String>,
     pub recent: Vec<String>,
-    /// The first-run notice about codecs has been shown.
-    pub seen_codec_notice: bool,
-    /// The graphics card window has been offered once.
-    pub seen_card_advice: bool,
+    /// What the check at the last start found wrong ("" = nothing).
+    pub last_check: String,
 }
 
 impl Default for Settings {
@@ -57,8 +55,7 @@ impl Default for Settings {
             chat_model: None,
             speech_model: None,
             recent: Vec::new(),
-            seen_codec_notice: false,
-            seen_card_advice: false,
+            last_check: String::new(),
         }
     }
 }

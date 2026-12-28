@@ -730,6 +730,7 @@ pub fn rebuild(app: &Rc<App>) {
             src_h,
             ..
         } => {
+            anamorphic_section(app, &panel, id, &clip.desqueeze, *src_w, *src_h);
             speed_section(app, &panel, id, clip.speed());
             if track == TrackRef::Video {
                 transition_section(app, &panel, id);
@@ -748,7 +749,6 @@ pub fn rebuild(app: &Rc<App>) {
                 screen_section(app, &panel, id, &clip);
             }
             effects_section(app, &panel, id, &clip.fx);
-            anamorphic_section(app, &panel, id, &clip.desqueeze, *src_w, *src_h);
             if *has_audio {
                 sound_section(app, &panel, &clip, false);
             }
@@ -977,7 +977,6 @@ fn anamorphic_section(
     src_w: u32,
     src_h: u32,
 ) {
-    let panel = &group(app, panel, "anamorphic", "Anamorphic");
     let set = {
         let a = app.clone();
         move |f: Box<dyn Fn(&mut desqueeze::Desqueeze)>| {
@@ -989,6 +988,61 @@ fn anamorphic_section(
         }
     };
     let set = Rc::new(set);
+    // One menu does it all: squeeze, what the lens covers, corner trim.
+    let mut menu: Vec<(String, Option<desqueeze::Choice>)> =
+        desqueeze::choices(&app.state.borrow().settings.lenses)
+            .into_iter()
+            .map(|c| (c.label(), Some(c)))
+            .collect();
+    let all: Vec<_> = menu.iter().flat_map(|m| m.1.clone()).collect();
+    let mut sel = desqueeze::chosen(&all, d).unwrap_or_else(|| {
+        // A factor of its own, or a lens no longer on the list.
+        let name = d.lens_name.clone().unwrap_or("Your own".into());
+        let label = format!("{name} · {}", desqueeze::times(d.factor));
+        menu.insert(1, (label, Some(desqueeze::Choice::Factor(d.factor))));
+        1
+    });
+    let is_film = matches!(
+        app.state.borrow().project.find(id),
+        Some((_, c)) if matches!(c.kind, ClipKind::Media { .. })
+    );
+    if src_w > 0 && is_film {
+        menu.insert(1, ("Measure it from this clip…".into(), None));
+        sel += (sel > 0) as usize;
+    }
+    let refs: Vec<&str> = menu.iter().map(|m| m.0.as_str()).collect();
+    let s2 = set.clone();
+    let a = app.clone();
+    let what: Vec<_> = menu.iter().map(|m| m.1.clone()).collect();
+    let dd = dropdown(&refs, sel, move |i| match what.get(i).cloned() {
+        Some(Some(c)) => s2(Box::new(move |d| c.apply(d))),
+        Some(None) => {
+            super::measure_window::open(&a, id);
+            // Back to what the clip has, in case nothing gets measured.
+            rebuild(&a);
+        }
+        None => {}
+    });
+    let head = gtk::Label::new(Some("Scale for this lens"));
+    head.set_xalign(0.0);
+    head.add_css_class("heading");
+    panel.append(&head);
+    panel.append(&dd);
+    // The menu is always in sight; the rest folds away.
+    let panel = &group(app, panel, "anamorphic", "Lens details");
+    // Any factor, for odd lenses.
+    let spin = gtk::SpinButton::with_range(1.0, desqueeze::MAX_FACTOR, 0.005);
+    spin.set_digits(3);
+    spin.set_value(d.factor.max(1.0));
+    let s2 = set.clone();
+    spin.connect_value_changed(move |s| {
+        let v = s.value();
+        s2(Box::new(move |d| {
+            d.factor = if v < desqueeze::MIN_FACTOR { 1.0 } else { v };
+            d.lens_name = None;
+        }))
+    });
+    panel.append(&labelled("Exact squeeze", &spin));
     let cov = |c: Coverage| if c == Coverage::FullFrame { 0 } else { 1 };
     let cov_items = ["Full frame", "Super 35 / APS-C"];
     let s2 = set.clone();
@@ -1017,67 +1071,6 @@ fn anamorphic_section(
             }))
         }),
     ));
-    // Squeeze factor: Off, the presets for this lens coverage, then custom.
-    let presets = desqueeze::preset_factors(d.lens_coverage);
-    let mut items: Vec<String> = vec!["Off (spherical lens)".into()];
-    items.extend(presets.iter().map(|f| format!("{f:.2}x")));
-    let lenses = app.lenses();
-    items.extend(
-        lenses
-            .iter()
-            .map(|l| format!("{} · {:.2}x", l.name, l.factor)),
-    );
-    let sel = if d.factor <= 1.0 {
-        0
-    } else if let Some(n) = d
-        .lens_name
-        .as_ref()
-        .and_then(|n| lenses.iter().position(|l| &l.name == n))
-    {
-        1 + presets.len() + n
-    } else {
-        presets
-            .iter()
-            .position(|f| (f - d.factor).abs() < 0.001)
-            .map(|i| i + 1)
-            .unwrap_or(0)
-    };
-    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
-    let s2 = set.clone();
-    let presets_v = presets.to_vec();
-    let lenses2 = lenses.clone();
-    panel.append(&labelled(
-        "Squeeze",
-        &dropdown(&refs, sel, move |i| {
-            let presets_v = presets_v.clone();
-            let lenses2 = lenses2.clone();
-            s2(Box::new(move |d| {
-                if i == 0 {
-                    d.factor = 1.0;
-                    d.lens_name = None;
-                } else if i <= presets_v.len() {
-                    d.factor = presets_v[i - 1];
-                    d.lens_name = None;
-                } else if let Some(l) = lenses2.get(i - 1 - presets_v.len()) {
-                    let area = d.footage_area;
-                    *d = l.to_desqueeze(area);
-                }
-            }))
-        }),
-    ));
-    // Any factor, for odd lenses.
-    let spin = gtk::SpinButton::with_range(1.0, desqueeze::MAX_FACTOR, 0.01);
-    spin.set_digits(2);
-    spin.set_value(d.factor.max(1.0));
-    let s2 = set.clone();
-    spin.connect_value_changed(move |s| {
-        let v = s.value();
-        s2(Box::new(move |d| {
-            d.factor = if v < desqueeze::MIN_FACTOR { 1.0 } else { v };
-            d.lens_name = None;
-        }))
-    });
-    panel.append(&labelled("Exact factor (any lens)", &spin));
     let s2 = set.clone();
     panel.append(&labelled(
         "Make it",

@@ -69,8 +69,8 @@ pub fn open(app: &Rc<App>) {
     let refresh = gtk::Button::with_label("Look for devices again");
     let lens = gtk::DropDown::from_strings(&[]);
     let area = gtk::DropDown::from_strings(&["Shot full frame", "Shot Super 35 / APS-C"]);
-    let factor = gtk::SpinButton::with_range(1.0, crate::desqueeze::MAX_FACTOR, 0.01);
-    factor.set_digits(2);
+    let factor = gtk::SpinButton::with_range(1.0, crate::desqueeze::MAX_FACTOR, 0.005);
+    factor.set_digits(3);
     let bake = gtk::Switch::new();
     bake.set_valign(gtk::Align::Center);
     let add = gtk::CheckButton::with_label("Put the take on the timeline when I stop");
@@ -289,15 +289,22 @@ fn fill_lenses(app: &Rc<App>, w: &Win) {
     let mut names: Vec<String> = vec!["Normal lens (no squeeze)".into()];
     let project_lens = app.state.borrow().project.lens.clone();
     if let Some(l) = &project_lens {
-        names.push(format!("Project lens ({:.2}x)", l.factor));
+        names.push(format!(
+            "Project lens ({})",
+            crate::desqueeze::times(l.factor)
+        ));
         opts.push(l.clone());
     }
     for l in app.lenses().iter() {
-        names.push(format!("{} ({:.2}x)", l.name, l.factor));
+        names.push(format!(
+            "{} · {}",
+            l.name,
+            crate::desqueeze::times(l.factor)
+        ));
         opts.push(l.to_desqueeze(l.coverage));
     }
-    for f in [1.25, 1.33, 1.5, 1.6, 1.8, 2.0] {
-        names.push(format!("{f:.2}x"));
+    for f in crate::desqueeze::FACTORS.iter().copied() {
+        names.push(format!("Any {} lens", crate::desqueeze::times(f)));
         opts.push(Desqueeze {
             factor: f,
             ..Default::default()
