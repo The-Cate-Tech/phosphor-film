@@ -32,3 +32,10 @@ catches everything, so reports are welcome.
 ## Supported versions
 
 Only the newest release gets fixes.
+
+## History rewritten for privacy, 2027-01-01
+
+A security and privacy audit found one person's first name in old commits of this repository. It was
+removed from the history, so later commits and tags have new ids. Today's files and the app
+didn't change. If you cloned this repository before, clone it again. Why, and what was checked:
+[SECURITY-AUDITS.md](https://github.com/The-Cate-Tech/phosphor-suite/blob/main/SECURITY-AUDITS.md).

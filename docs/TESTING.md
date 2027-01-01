@@ -26,10 +26,10 @@ the machine. Nothing here is a guess; untested things are listed as untested.
 - Dennis ran `--selftest` on Petra (RTX 4070 Ti Super) with 0.2.0: GPU grade,
   NVDEC and NVENC are all found.
 - 2026-12-24, Petra (RTX 4070 Ti Super): the release build stopped twice at the
-  four export tests, the first ever run with NVENC. The first fix (4f5aeac) was
+  four export tests, the first ever run with NVENC. The first fix (f105a25) was
   for the wrong cause. The real one (D47) is reproduced without a card in
   tests/card.rs, same error at the same element. Confirmed on the card with
-  756f91b: all engine and export tests pass with NVENC. That run then stopped on
+  eaf961d: all engine and export tests pass with NVENC. That run then stopped on
   a crash in GES when two threads open files at once (tests/threads.rs).
 - AMD: written from GStreamer's source and never run on an AMD card. To try on
   the NAS (Ryzen 8700G): `--selftest`, preview, an export.
