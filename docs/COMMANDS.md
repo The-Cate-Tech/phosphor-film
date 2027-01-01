@@ -35,7 +35,7 @@ in a model's prompt.
 | `paste` | `at` | paste the clipboard, pushing later material right |
 | `split` | `t` | split every track at t |
 | `set_duration` | `id`, `seconds` | stretch a picture/title, or shorten any clip |
-| `grade` | `id`, `temperature`?, `tint`?, `brightness`?, `shadows`?, `highlights`?, `contrast`?, `saturation`?, `style`? | style: `none`, `black_white`, `sepia`, `vintage`, `cinema`, `cold` |
+| `grade` | `id`, `temperature`?, `tint`?, `brightness`?, `shadows`?, `highlights`?, `contrast`?, `saturation`?, `style`?, `camera`? | style: `none`, `black_white`, `sepia`, `vintage`, `cinema`, `cold`. camera (what it was filmed in): `normal`, `v_log`, `hlg`, `s_log3` |
 | `speed` | `id`, or `a` and `b`; `speed` | 0.1 to 8, for a clip or a stretch |
 | `transition` | `id`, `kind` (null removes), `seconds`? | `crossfade`, `dip_black`, `slide_left`, `slide_up`, `push`, `zoom` |
 | `fx` | `id`, `set` | any of `fade_in`, `fade_out`, `sound_fade_in`, `sound_fade_out`, `crop`, `rotate`, `flip_h`, `flip_v`, `zoom`, `pos`, `fill`, `opacity`, `motion`, `spatial`, `remove_voice`, `background` |

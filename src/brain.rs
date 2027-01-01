@@ -420,7 +420,8 @@ pub fn proposal_schema(film: &Project) -> Value {
         json!({
             "temperature": slide, "tint": slide, "brightness": num(-3.0, 3.0), "shadows": slide,
             "highlights": slide, "contrast": slide, "saturation": slide,
-            "style": {"enum": ["none", "black_white", "sepia", "vintage", "cinema", "cold"]}
+            "style": {"enum": ["none", "black_white", "sepia", "vintage", "cinema", "cold"]},
+            "camera": {"enum": ["normal", "v_log", "hlg", "s_log3"]}
         }),
     );
     let later: Vec<u64> = scenes.iter().skip(1).copied().collect();

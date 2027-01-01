@@ -34,6 +34,8 @@ pub struct MediaInfo {
     pub lens_tag: Option<crate::desqueeze::Desqueeze>,
     /// Pixel aspect ratio the file declares (1.0 = square pixels).
     pub pixel_aspect: f64,
+    /// Filmed sideways, with a note in the file to turn it upright.
+    pub turned: bool,
 }
 
 pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"];
@@ -121,8 +123,8 @@ pub fn decode_notes(v: &VideoInfo, gpu_h264: Option<&str>, gpu_h265: Option<&str
     if h264 && (v.chroma == "4:2:2" || v.depth > 8) {
         n.push(format!(
             "{}: AMD cards, and NVIDIA's before the RTX 50 series, can't decode this, \
-             so Film decodes it on the CPU. Big ALL-Intra files may stutter while \
-             scrubbing; lower the preview quality, or use the camera's proxy files.",
+             so Film decodes it on the CPU. Film makes a smooth copy to edit with \
+             (see under the viewer); until it's ready, scrubbing may stutter.",
             v.format
         ));
     } else if let (true, Some(maker)) = (h264, gpu_h264) {
@@ -228,6 +230,7 @@ pub fn probe(path: &std::path::Path) -> Result<MediaInfo, String> {
             format,
         });
     }
+    m.turned = turned;
     m.lens_tag = crate::anamorphic::from_tag(&tag_text);
     if m.pixel_aspect == 0.0 {
         m.pixel_aspect = 1.0;

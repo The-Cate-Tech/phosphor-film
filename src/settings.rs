@@ -35,6 +35,8 @@ pub struct Settings {
     pub recent: Vec<String>,
     /// What the check at the last start found wrong ("" = nothing).
     pub last_check: String,
+    /// Make small stand-ins of heavy camera files so editing stays smooth.
+    pub smooth_copies: bool,
 }
 
 impl Default for Settings {
@@ -56,6 +58,7 @@ impl Default for Settings {
             speech_model: None,
             recent: Vec::new(),
             last_check: String::new(),
+            smooth_copies: true,
         }
     }
 }

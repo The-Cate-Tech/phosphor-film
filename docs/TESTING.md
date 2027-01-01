@@ -3,6 +3,22 @@
 Two parts: what was really run for 0.2.0, and what still needs a person at
 the machine. Nothing here is a guess; untested things are listed as untested.
 
+# 0.3.0 record (2027-01-01)
+Written by Claude in a cloud session; nothing here was run by Dennis or on Petra.
+- Every automated test on Rocky 10 (container, GStreamer 1.26.7), including
+  the new ones: camera curves against the makers' published grey and black
+  points and Panasonic's V-Gamut matrix; a 2560x1440 file's smooth copy has the
+  same length, sound and shape, and a desqueezed, cropped film shown through
+  the copy matches the one from the original; two clips desqueezed from a
+  folder come out 850x360 and nothing is left behind when stopped.
+- By mouse on Ubuntu 24.04 under X (no graphics card): the welcome panel; a
+  3840x2560 file added, its copy made and shown; Scopes on.
+- Not tested: real V-Log, HLG or S-Log3 footage (the looks are checked by
+  numbers only, nobody has looked at a real clip through them); real S5II 6K
+  ALL-I files through a smooth copy; how long copies take on real files;
+  GNOME Software and KDE Discover for this version; KDE at all for Film;
+  "Show the folder" on KDE; an AMD card; RHEL itself.
+
 # 0.2.2 record (2026-12-27)
 - Every automated test on Rocky 10. The measuring tests use a drawn ball with
   noise and soft edges: Snap to edges finds 1.33, 1.575, 1.6, 1.8 and 2.0

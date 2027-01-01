@@ -141,6 +141,15 @@ impl Clip {
         matches!(self.kind, ClipKind::Image { .. })
     }
 
+    /// Something filmed or photographed (not a title, not sound alone).
+    pub fn has_picture(&self) -> bool {
+        match &self.kind {
+            ClipKind::Media { has_video, .. } => *has_video,
+            ClipKind::Image { .. } => true,
+            ClipKind::Title(_) => false,
+        }
+    }
+
     pub fn is_title(&self) -> bool {
         matches!(self.kind, ClipKind::Title(_))
     }
@@ -355,6 +364,21 @@ impl Project {
             .into_iter()
             .map(|t| self.track(t).end())
             .fold(0.0, f64::max)
+    }
+
+    pub fn all_clips(&self) -> impl Iterator<Item = (TrackRef, &Clip)> {
+        Project::all_tracks()
+            .into_iter()
+            .flat_map(move |t| self.track(t).clips.iter().map(move |c| (t, c)))
+    }
+
+    /// Hand every clip to `f` to change.
+    pub fn each_clip_mut(&mut self, mut f: impl FnMut(&mut Clip)) {
+        for t in Project::all_tracks() {
+            for c in self.track_mut(t).clips.iter_mut() {
+                f(c);
+            }
+        }
     }
 
     pub fn find(&self, id: u64) -> Option<(TrackRef, &Clip)> {

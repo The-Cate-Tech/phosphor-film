@@ -125,6 +125,10 @@ pub struct Engine {
     used: bool,
     /// Output pixel aspect ratio (1.0 except "keep recorded pixels").
     par: f64,
+    /// Smooth copies to play in place of heavy files: original path to
+    /// (copy, its width, its height). Only the viewer is given any; exports
+    /// always read the originals.
+    pub copies: std::collections::HashMap<String, (std::path::PathBuf, u32, u32)>,
 }
 
 impl Engine {
@@ -175,6 +179,7 @@ impl Engine {
             fps: (24, 1),
             used: false,
             par: 1.0,
+            copies: Default::default(),
         })
     }
 
@@ -317,6 +322,7 @@ impl Engine {
             fresh.pipeline.set_property("video-sink", &s);
         }
         fresh.bad = std::mem::take(&mut self.bad);
+        fresh.copies = std::mem::take(&mut self.copies);
         let (o, par) = (self.out, self.par);
         let (num, den) = self.fps;
         *self = fresh;
@@ -509,7 +515,14 @@ impl Engine {
                 if formats.is_empty() {
                     return Ok(());
                 }
-                let uri = crate::media::to_uri(std::path::Path::new(path));
+                let (mut src_w, mut src_h) = (*src_w, *src_h);
+                let mut file = std::path::PathBuf::from(path);
+                if formats.contains(ges::TrackType::VIDEO) {
+                    if let Some((f, w, h)) = self.copies.get(path) {
+                        (file, src_w, src_h) = (f.clone(), *w, *h);
+                    }
+                }
+                let uri = crate::media::to_uri(&file);
                 let clip = self.open(&uri)?;
                 clip.set_supported_formats(formats);
                 let speed = c.speed();
@@ -558,8 +571,8 @@ impl Engine {
                     self.picture(
                         clip.upcast_ref(),
                         c,
-                        *src_w,
-                        *src_h,
+                        src_w,
+                        src_h,
                         p,
                         frame,
                         t == TrackRef::Video,
@@ -1500,6 +1513,17 @@ pub fn render(
     out_path: &std::path::Path,
     gpu_grade: bool,
 ) -> Result<Engine, String> {
+    // Always from the original files.
+    render_using(p, plan, out_path, gpu_grade, Default::default())
+}
+
+fn render_using(
+    p: &Project,
+    plan: &Plan,
+    out_path: &std::path::Path,
+    gpu_grade: bool,
+    copies: std::collections::HashMap<String, (std::path::PathBuf, u32, u32)>,
+) -> Result<Engine, String> {
     // encodebin only considers encoders with a rank; some good ones (e.g.
     // avenc_aac, avenc_ac3) have none, so rank the chosen pair for this run.
     for f in [&plan.video_factory, &plan.audio_factory]
@@ -1523,6 +1547,7 @@ pub fn render(
         fps_den,
         plan.pixel_aspect.unwrap_or(1.0),
     );
+    eng.copies = copies;
     eng.rebuild(p)?;
     if !eng.skipped.is_empty() {
         // A preview may limp along; a finished film may not lose a clip.
@@ -1618,9 +1643,24 @@ pub fn render_blocking(
     plan: &Plan,
     out_path: &std::path::Path,
     gpu_grade: bool,
+    progress: impl FnMut(f64),
+) -> Result<(), String> {
+    render_blocking_using(p, plan, out_path, gpu_grade, Default::default(), progress)
+}
+
+/// As `render_blocking`, but reading smooth copies in place of the files
+/// they stand for. The app never exports this way; the tests use it to see
+/// what the viewer shows.
+#[doc(hidden)]
+pub fn render_blocking_using(
+    p: &Project,
+    plan: &Plan,
+    out_path: &std::path::Path,
+    gpu_grade: bool,
+    copies: std::collections::HashMap<String, (std::path::PathBuf, u32, u32)>,
     mut progress: impl FnMut(f64),
 ) -> Result<(), String> {
-    let eng = render(p, plan, out_path, gpu_grade)?;
+    let eng = render_using(p, plan, out_path, gpu_grade, copies)?;
     eng.pipeline
         .set_state(gst::State::Playing)
         .map_err(|e| format!("export didn't start: {e}"))?;

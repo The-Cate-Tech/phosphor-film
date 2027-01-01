@@ -3,6 +3,7 @@
 //! The beginner grade: LUT, white balance, brightness, shadows, highlights.
 //!
 //! Order of operations (see docs/DECISIONS.md D9):
+//!   0. Camera look (V-Log and friends to normal colours, `camera.rs`)
 //!   1. LUT (e.g. Panasonic V-Log -> V-709), mixed by `lut_strength`
 //!   2. White balance (temperature, tint) as luminance-preserving RGB gains
 //!   3. Brightness, in stops, applied in linear light
@@ -16,6 +17,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GradeParams {
+    /// What the camera recorded: normal video or a flat log picture.
+    pub camera: crate::camera::Camera,
     /// Path of a .cube/.lut file, if any.
     pub lut: Option<String>,
     /// 0.0..=1.0, how much of the LUT result to use.
@@ -199,6 +202,7 @@ impl ChromaKey {
 impl Default for GradeParams {
     fn default() -> Self {
         GradeParams {
+            camera: Default::default(),
             lut: None,
             lut_strength: 1.0,
             temperature: 0.0,
@@ -218,6 +222,7 @@ impl Default for GradeParams {
 impl GradeParams {
     pub fn is_neutral(&self) -> bool {
         self.lut.is_none()
+            && self.camera == crate::camera::Camera::Normal
             && self.temperature == 0.0
             && self.tint == 0.0
             && self.brightness == 0.0
@@ -257,7 +262,7 @@ const GAMMA: f32 = 2.2;
 
 /// Grade one pixel (display-referred 0..1). `lut` is already loaded.
 pub fn apply(p: &GradeParams, lut: Option<&crate::lut::Lut3d>, rgb: [f32; 3]) -> [f32; 3] {
-    let mut c = rgb;
+    let mut c = p.camera.develop(rgb);
     if let Some(l) = lut {
         let o = l.apply(c);
         let s = p.lut_strength;

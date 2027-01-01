@@ -6,7 +6,9 @@
 pub mod anamorphic;
 pub mod audiosync;
 pub mod autosave;
+pub mod batch;
 pub mod brain;
+pub mod camera;
 pub mod captions;
 pub mod capture;
 pub mod codecs;
@@ -29,6 +31,8 @@ pub mod measure;
 pub mod media;
 pub mod narration;
 pub mod project;
+pub mod proxy;
+pub mod scopes;
 pub mod settings;
 pub mod speedelement;
 pub mod stills;

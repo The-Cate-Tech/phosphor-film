@@ -95,6 +95,18 @@ pub struct State {
     pub squeezed_view: bool,
     /// Frame lines drawn over the viewer (width/height), if any.
     pub guide: Option<f64>,
+    pub copies: Copies,
+}
+
+/// Smooth copies of heavy files, made one at a time in the background.
+#[derive(Default)]
+pub struct Copies {
+    /// The file being copied now.
+    pub busy: Option<String>,
+    pub progress: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Files that need no copy, or couldn't be copied: not tried again.
+    pub skip: std::collections::HashSet<String>,
 }
 
 pub struct Widgets {
@@ -113,6 +125,12 @@ pub struct Widgets {
     pub inspector: gtk::Box,
     pub one_track: gtk::ToggleButton,
     pub guides: gtk::DrawingArea,
+    /// "Making a smooth copy…" under the viewer.
+    pub copy_note: gtk::Label,
+    /// Shown over the viewer while the film is empty.
+    pub welcome: gtk::Box,
+    pub recent: gtk::Box,
+    pub scopes: gtk::Box,
 }
 
 /// The preview after an edit: opening at the start, then going to the
@@ -169,6 +187,7 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     crate::codecs::set_gpu_decode(settings.gpu_decode);
     // Try the graphics card's encoders now, so the export window opens at once.
     std::thread::spawn(crate::codecs::gpu_encoders);
+    crate::proxy::tidy();
     let engine = match Engine::new(gpu_grade) {
         Ok(e) => e,
         Err(e) => {
@@ -204,6 +223,7 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
             hover: None,
             squeezed_view: false,
             guide: None,
+            copies: Copies::default(),
         }),
         engine: RefCell::new(engine),
         w: Default::default(),
@@ -264,6 +284,10 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     menu.append(Some("Save as…"), Some("app.save-as"));
     menu.append(Some("Close every empty space"), Some("app.close-gaps"));
     menu.append(Some("Sync all audio to camera sound"), Some("app.sync-all"));
+    menu.append(
+        Some("Desqueeze a folder of clips…"),
+        Some("app.desqueeze-folder"),
+    );
     menu.append(Some("Full screen (F10)"), Some("app.fullscreen"));
     menu.append(Some("Preferences"), Some("app.preferences"));
     menu.append(Some("Keyboard shortcuts"), Some("app.shortcuts"));
@@ -306,6 +330,67 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     overlay.add_overlay(&picture);
     overlay.add_overlay(&guides);
     overlay.set_vexpand(true);
+
+    // ---- welcome: what to do first, while there's nothing to look at
+    let welcome = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    welcome.set_halign(gtk::Align::Center);
+    welcome.set_valign(gtk::Align::Center);
+    let hello = gtk::Label::new(Some("Let\u{2019}s make a film"));
+    hello.add_css_class("title-1");
+    let hint = gtk::Label::new(Some(
+        "Add what you filmed. It lands on the timeline below, in order.",
+    ));
+    hint.add_css_class("dim-label");
+    welcome.append(&hello);
+    welcome.append(&hint);
+    let first = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    first.set_halign(gtk::Align::Center);
+    first.set_margin_top(6);
+    for (label, action, main, tip) in [
+        ("Add videos, sound or pictures", "app.import", true, "Ctrl+I"),
+        ("Open a film", "app.open", false, "Ctrl+O"),
+        (
+            "Desqueeze a folder of clips",
+            "app.desqueeze-folder",
+            false,
+            "Filmed with an anamorphic lens and only want normal-looking files? This does a whole folder at once.",
+        ),
+    ] {
+        let b = gtk::Button::with_label(label);
+        b.set_action_name(Some(action));
+        b.set_tooltip_text(Some(tip));
+        if main {
+            b.add_css_class("suggested-action");
+        }
+        b.add_css_class("pill");
+        first.append(&b);
+    }
+    welcome.append(&first);
+    let recent = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    recent.set_halign(gtk::Align::Center);
+    recent.set_margin_top(10);
+    welcome.append(&recent);
+    overlay.add_overlay(&welcome);
+
+    // ---- scopes: for the curious, off until asked for
+    let scopes = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    scopes.set_visible(false);
+    let scope_area = gtk::DrawingArea::new();
+    scope_area.set_content_height(132);
+    scope_area.set_hexpand(true);
+    let scope_note = gtk::Label::new(None);
+    scope_note.add_css_class("caption");
+    scope_note.set_wrap(true);
+    scope_note.set_xalign(0.0);
+    scope_note.set_margin_start(8);
+    scope_note.set_margin_end(8);
+    scopes.append(&scope_area);
+    scopes.append(&scope_note);
+    let scopes_b = gtk::ToggleButton::with_label("Scopes");
+    scopes_b.set_tooltip_text(Some(
+        "Graphs of what the picture really holds. Left: brightness across the frame, black at the bottom, white at the top. \
+         Right: how much of the picture is at each brightness, dark on the left. Nothing should pile up at either end.",
+    ));
     let squeezed_b = gtk::ToggleButton::with_label("As recorded");
     squeezed_b.set_tooltip_text(Some(
         "Show the footage squeezed, the way the camera recorded it. Off = desqueezed (what you'll export).",
@@ -336,10 +421,23 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
     ));
     viewer_bar.append(&squeezed_b);
     viewer_bar.append(&guide_dd);
+    viewer_bar.append(&scopes_b);
+    let copy_note = gtk::Label::new(None);
+    copy_note.add_css_class("dim-label");
+    copy_note.add_css_class("caption");
+    copy_note.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    copy_note.set_visible(false);
+    copy_note.set_tooltip_text(Some(
+        "This file is heavy to play, so Film is making a small copy of it to edit with. \
+         You can keep working. Exports always use your original file. \
+         (Turn this off in Preferences.)",
+    ));
+    viewer_bar.append(&copy_note);
     viewer_bar.append(&vb_spacer);
     viewer_bar.append(&capture_b);
     let viewer_frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
     viewer_frame.append(&overlay);
+    viewer_frame.append(&scopes);
     viewer_frame.append(&viewer_bar);
     let inspector = gtk::Box::new(gtk::Orientation::Vertical, 12);
     inspector.set_margin_top(12);
@@ -470,6 +568,10 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         inspector,
         one_track: one_track.clone(),
         guides: guides.clone(),
+        copy_note: copy_note.clone(),
+        welcome: welcome.clone(),
+        recent: recent.clone(),
+        scopes: scopes.clone(),
     });
 
     setup_sink(&app);
@@ -561,6 +663,35 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
         a.w().timeline.queue_draw();
     });
 
+    // ---- scopes: look at the viewer a few times a second while they show
+    {
+        type Seen = ([[u32; 256]; 4], Vec<[u16; 256]>);
+        let seen: Rc<RefCell<Option<Seen>>> = Default::default();
+        let s = scopes.clone();
+        scopes_b.connect_toggled(move |b| s.set_visible(b.is_active()));
+        let sn = seen.clone();
+        scope_area.set_draw_func(move |_, cr, w, h| {
+            if let Some((hist, wave)) = sn.borrow().as_ref() {
+                draw_scopes(cr, w as f64, h as f64, hist, wave);
+            }
+        });
+        let (a, area, note) = (app.clone(), scope_area.clone(), scope_note.clone());
+        glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+            if !a.w().scopes.is_visible() {
+                return glib::ControlFlow::Continue;
+            }
+            if let Some((rgb, w, h)) = a.viewer_pixels(256) {
+                let hist = crate::scopes::histogram(&rgb);
+                note.set_text(crate::scopes::advice(&hist).unwrap_or(
+                    "Nothing is pure black or pure white: the whole picture has detail.",
+                ));
+                *seen.borrow_mut() = Some((hist, crate::scopes::waveform(&rgb, w, h, 128)));
+                area.queue_draw();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
     // ---- ticks: playhead, levels, commands
     let a = app.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(33), move || {
@@ -587,6 +718,11 @@ fn build(gapp: &adw::Application, open: Option<PathBuf>) {
                 e.discard();
             }
             tools::shutdown(&app);
+            let s = app.state.borrow();
+            s.copies
+                .cancel
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            drop(s);
             app.engine.borrow().stop();
             app.state.borrow().settings.save();
             if let Some(s) = &app.session {
@@ -769,6 +905,9 @@ fn install_actions(app: &Rc<App>, gapp: &adw::Application) {
         dialogs::shortcuts(a)
     });
     act!("about", &[], |a: &Rc<App>| dialogs::about(a));
+    act!("desqueeze-folder", &[], |a: &Rc<App>| {
+        dialogs::desqueeze_folder(a)
+    });
     act!("home", &[], |a: &Rc<App>| a.seek(0.0, true));
     act!("end", &[], |a: &Rc<App>| {
         let d = a.state.borrow().project.duration();
@@ -799,6 +938,114 @@ impl App {
             old.dismiss();
         }
         w.toasts.add_toast(t);
+    }
+
+    /// Start a smooth copy of the next heavy file that has none.
+    pub fn make_copies(self: &Rc<Self>) {
+        use std::sync::atomic::Ordering;
+        let next = {
+            let s = self.state.borrow();
+            if !s.settings.smooth_copies || s.copies.busy.is_some() || self.closing.get() {
+                return;
+            }
+            let found = s.project.all_clips().find_map(|(_, c)| match &c.kind {
+                crate::project::ClipKind::Media {
+                    path,
+                    has_video: true,
+                    src_w,
+                    src_h,
+                    ..
+                } if !s.copies.skip.contains(path)
+                    && crate::proxy::ready(Path::new(path), *src_w, *src_h).is_none() =>
+                {
+                    Some((path.clone(), *src_w, *src_h))
+                }
+                _ => None,
+            });
+            found
+        };
+        let Some((path, w, h)) = next else {
+            if let Some(wd) = self.w.get() {
+                wd.copy_note.set_visible(false);
+            }
+            return;
+        };
+        let (progress, cancel) = {
+            let mut s = self.state.borrow_mut();
+            s.copies.busy = Some(path.clone());
+            s.copies.progress.store(0, Ordering::Relaxed);
+            (s.copies.progress.clone(), s.copies.cancel.clone())
+        };
+        let app = self.clone();
+        glib::spawn_future_local(async move {
+            let p = path.clone();
+            let made = gio::spawn_blocking(move || {
+                let file = Path::new(&p);
+                // Small files only need a copy when the format is a hard one.
+                let info = crate::media::probe(file)?;
+                let v = info.video.as_ref().ok_or("no picture")?;
+                if info.turned
+                    || !(crate::proxy::big(w, h) || crate::proxy::hard_format(v.depth, &v.chroma))
+                {
+                    return Ok(None);
+                }
+                crate::proxy::make_in(
+                    &crate::proxy::dir(),
+                    file,
+                    w,
+                    h,
+                    info.audio_streams > 0,
+                    &progress,
+                    &cancel,
+                )
+                .map(Some)
+            })
+            .await
+            .unwrap_or_else(|_| Err("stopped".to_string()));
+            {
+                let mut s = app.state.borrow_mut();
+                s.copies.busy = None;
+                if !matches!(made, Ok(Some(_))) {
+                    s.copies.skip.insert(path.clone());
+                }
+            }
+            if app.closing.get() {
+                return;
+            }
+            if let Ok(Some(_)) = made {
+                // The viewer switches to the copy.
+                app.rebuild_now();
+            }
+            app.make_copies();
+        });
+    }
+
+    /// Say under the viewer which copy is being made.
+    fn show_copying(&self) {
+        let Some(w) = self.w.get() else { return };
+        let s = self.state.borrow();
+        match &s.copies.busy {
+            Some(path) if s.copies.progress.load(std::sync::atomic::Ordering::Relaxed) > 0 => {
+                let name = Path::new(path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let pc = s.copies.progress.load(std::sync::atomic::Ordering::Relaxed);
+                w.copy_note
+                    .set_text(&format!("Making a smooth copy of {name}… {pc}%"));
+                w.copy_note.set_visible(true);
+            }
+            _ => w.copy_note.set_visible(false),
+        }
+    }
+
+    /// A message with one button.
+    pub fn toast_action(&self, msg: &str, label: &str, f: impl Fn() + 'static) {
+        let t = adw::Toast::new(msg);
+        t.set_timeout(10);
+        t.set_button_label(Some(label));
+        t.connect_button_clicked(move |_| f());
+        self.w().toasts.add_toast(t);
     }
 
     /// A message with a button that opens the codecs and card window.
@@ -1407,9 +1654,12 @@ impl App {
     /// Asked for a file it hasn't seen, GES runs the app's whole event loop
     /// inside that call until the file is read. A click or a finished job
     /// arriving in there would edit the film in the middle of a rebuild.
-    fn assets_ready(self: &Rc<Self>, p: &Project) -> bool {
+    fn assets_ready(self: &Rc<Self>, p: &Project, copies: &[PathBuf]) -> bool {
         let mut ready = true;
-        for f in crate::export::sources(p) {
+        for f in crate::export::sources(p)
+            .into_iter()
+            .chain(copies.iter().cloned())
+        {
             let uri = crate::media::to_uri(&f);
             if self.assets.borrow().contains(&uri) {
                 continue;
@@ -1439,9 +1689,32 @@ impl App {
             id.remove();
         }
         let project = self.view_project();
-        if !self.assets_ready(&project) {
+        // Smooth copies that are finished now. Decided once, here, so the
+        // engine never meets a file GES hasn't opened yet.
+        let copies: std::collections::HashMap<String, (PathBuf, u32, u32)> =
+            if self.state.borrow().settings.smooth_copies {
+                project
+                    .all_clips()
+                    .filter_map(|(_, c)| match &c.kind {
+                        crate::project::ClipKind::Media {
+                            path,
+                            has_video: true,
+                            src_w,
+                            src_h,
+                            ..
+                        } => crate::proxy::ready(Path::new(path), *src_w, *src_h)
+                            .map(|r| (path.clone(), r)),
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            };
+        let files: Vec<PathBuf> = copies.values().map(|c| c.0.clone()).collect();
+        if !self.assets_ready(&project, &files) {
             return; // called again when the files are open
         }
+        self.make_copies();
         let (w, h) = self.preview_size_for(&project);
         let (fps_num, fps_den) = (project.canvas.fps_num, project.canvas.fps_den);
         let play = match self.waking.get() {
@@ -1468,6 +1741,7 @@ impl App {
         let done = {
             let mut e = self.engine.borrow_mut();
             e.resize_next(w, h, fps_num, fps_den);
+            e.copies = copies;
             e.rebuild(&project)
         };
         if let Err(err) = done {
@@ -1612,6 +1886,7 @@ impl App {
         if self.engine.try_borrow_mut().is_err() || self.state.try_borrow_mut().is_err() {
             return;
         }
+        self.show_copying();
         // Commands from Phosphor.
         let reqs: Vec<_> = match self.requests.borrow().as_ref() {
             Some(rx) => rx.try_iter().collect(),
@@ -1770,7 +2045,75 @@ impl App {
         ));
     }
 
+    /// The welcome panel shows while the film is empty, with films worked on
+    /// lately that are still where they were.
+    fn refresh_welcome(self: &Rc<Self>) {
+        let w = self.w();
+        let (empty, recent) = {
+            let s = self.state.borrow();
+            (
+                s.project.all_clips().next().is_none() && s.project.captions.is_empty(),
+                s.settings.recent.clone(),
+            )
+        };
+        w.welcome.set_visible(empty);
+        while let Some(c) = w.recent.first_child() {
+            w.recent.remove(&c);
+        }
+        if !empty {
+            return;
+        }
+        let mut any = false;
+        for path in recent.iter().filter(|p| Path::new(p).is_file()).take(4) {
+            if !any {
+                let l = gtk::Label::new(Some("Carry on with"));
+                l.add_css_class("dim-label");
+                l.add_css_class("caption");
+                w.recent.append(&l);
+                any = true;
+            }
+            let name = Path::new(path)
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let b = gtk::Button::with_label(&name);
+            b.add_css_class("flat");
+            b.set_tooltip_text(Some(path));
+            let (a, p) = (self.clone(), PathBuf::from(path));
+            b.connect_clicked(move |_| {
+                let (a2, p2) = (a.clone(), p.clone());
+                dialogs::guard_unsaved(&a, move || a2.open(&p2));
+            });
+            w.recent.append(&b);
+        }
+    }
+
+    /// The picture in the viewer, small, as RGB. None when nothing shows.
+    pub fn viewer_pixels(&self, max_w: u32) -> Option<(Vec<u8>, usize, usize)> {
+        let w = self.w();
+        let p = w.picture.paintable()?;
+        let (pw, ph) = (p.intrinsic_width() as f64, p.intrinsic_height() as f64);
+        if pw < 2.0 || ph < 2.0 {
+            return None;
+        }
+        let k = (max_w as f64 / pw).min(1.0);
+        let (tw, th) = ((pw * k).round().max(2.0), (ph * k).round().max(2.0));
+        let sn = gtk::Snapshot::new();
+        p.snapshot(&sn, tw, th);
+        let node = sn.to_node()?;
+        let tex = w.window.renderer()?.render_texture(node, None);
+        let (tw, th) = (tex.width() as usize, tex.height() as usize);
+        let mut bgra = vec![0u8; tw * th * 4];
+        tex.download(&mut bgra, tw * 4);
+        let rgb = bgra
+            .chunks_exact(4)
+            .flat_map(|c| [c[2], c[1], c[0]])
+            .collect();
+        Some((rgb, tw, th))
+    }
+
     pub fn refresh_all(self: &Rc<Self>) {
+        self.refresh_welcome();
         self.update_title();
         self.update_timecode();
         self.update_scroll_range();
@@ -2180,5 +2523,91 @@ pub fn fmt_dur(s: f64) -> String {
         format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
     } else {
         format!("{}:{:02}", t / 60, t % 60)
+    }
+}
+
+/// Waveform on the left, histogram on the right.
+fn draw_scopes(
+    cr: &gtk::cairo::Context,
+    w: f64,
+    h: f64,
+    hist: &[[u32; 256]; 4],
+    wave: &[[u16; 256]],
+) {
+    let pad = 8.0;
+    let half = (w - pad * 3.0) / 2.0;
+    let top = 4.0;
+    let ht = h - top * 2.0;
+    cr.set_source_rgb(0.03, 0.04, 0.05);
+    let _ = cr.paint();
+    // Quarter lines, so "half bright" is easy to find.
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
+    cr.set_line_width(1.0);
+    for q in 0..=4 {
+        let y = (top + ht * q as f64 / 4.0).round() + 0.5;
+        cr.move_to(pad, y);
+        cr.line_to(pad + half, y);
+        let x = (pad * 2.0 + half + half * q as f64 / 4.0).round() + 0.5;
+        cr.move_to(x, top);
+        cr.line_to(x, top + ht);
+    }
+    let _ = cr.stroke();
+    // Waveform: a dot per column and level, brighter where more of the
+    // picture is.
+    let cols = wave.len().max(1) as f64;
+    let (cw, rh) = (half / cols, ht / 256.0);
+    let peak = wave
+        .iter()
+        .flat_map(|c| c.iter())
+        .copied()
+        .max()
+        .unwrap_or(1)
+        .max(1) as f64;
+    for (x, col) in wave.iter().enumerate() {
+        for (l, n) in col.iter().enumerate().filter(|(_, n)| **n > 0) {
+            let a = ((*n as f64 / peak).sqrt() * 1.6).clamp(0.12, 1.0);
+            cr.set_source_rgba(0.35, 0.95, 0.55, a);
+            cr.rectangle(
+                pad + x as f64 * cw,
+                top + ht - (l as f64 + 1.0) * rh,
+                cw.max(1.0),
+                rh.max(1.0),
+            );
+            let _ = cr.fill();
+        }
+    }
+    // Histogram: brightness filled, the three colours as lines. The ends
+    // are left out of the scale so one clipped spike doesn't flatten the rest.
+    let x0 = pad * 2.0 + half;
+    let peak = hist
+        .iter()
+        .flat_map(|c| c[2..254].iter())
+        .copied()
+        .max()
+        .unwrap_or(1)
+        .max(1) as f64;
+    let y = |n: u32| top + ht - (n as f64 / peak).min(1.0) * ht;
+    cr.set_source_rgba(0.85, 0.87, 0.9, 0.35);
+    cr.move_to(x0, top + ht);
+    for (i, n) in hist[3].iter().enumerate() {
+        cr.line_to(x0 + half * i as f64 / 255.0, y(*n));
+    }
+    cr.line_to(x0 + half, top + ht);
+    let _ = cr.fill();
+    for (c, rgb) in [
+        (0, (1.0, 0.35, 0.35)),
+        (1, (0.35, 0.95, 0.45)),
+        (2, (0.4, 0.6, 1.0)),
+    ] {
+        cr.set_source_rgba(rgb.0, rgb.1, rgb.2, 0.9);
+        for (i, n) in hist[c].iter().enumerate() {
+            let px = x0 + half * i as f64 / 255.0;
+            if i == 0 {
+                cr.move_to(px, y(*n));
+            } else {
+                cr.line_to(px, y(*n));
+            }
+        }
+        let _ = cr.stroke();
     }
 }

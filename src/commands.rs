@@ -89,6 +89,9 @@ pub enum Command {
         saturation: Option<f32>,
         #[serde(default)]
         style: Option<crate::grade::Style>,
+        /// What the camera recorded: normal, v_log, hlg or s_log3.
+        #[serde(default)]
+        camera: Option<crate::camera::Camera>,
     },
     /// Play a clip, or a stretch of the film, faster or slower.
     Speed {
@@ -397,6 +400,7 @@ pub fn apply(
                 contrast,
                 saturation,
                 style,
+                camera,
             } => {
                 let g = &mut clip(p, id)?.grade;
                 for (v, to) in [
@@ -414,6 +418,9 @@ pub fn apply(
                 }
                 if let Some(s) = style {
                     g.style = s;
+                }
+                if let Some(c) = camera {
+                    g.camera = c;
                 }
                 *g = g.clone().clamped();
                 json!(null)
@@ -757,7 +764,7 @@ pub fn catalogue() -> Vec<(&'static str, &'static str, &'static str)> {
         ),
         (
             "grade",
-            "White balance, brightness (stops), shadows, highlights, contrast, saturation; style: none, black_white, sepia, vintage, cinema, cold.",
+            "White balance, brightness (stops), shadows, highlights, contrast, saturation; style: none, black_white, sepia, vintage, cinema, cold; camera (what it was filmed in): normal, v_log, hlg, s_log3.",
             r#"{"cmd":"grade","id":2,"temperature":15,"brightness":0.3,"shadows":20}"#,
         ),
         (

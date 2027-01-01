@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0 — 2027-01-01
+
+Trust the picture: flat camera footage becomes normal colours without a LUT file, 6K files edit smoothly, and a whole folder of anamorphic clips can be desqueezed in one go.
+
+**New**
+- **Filmed in**, at the top of Look: pick V-Log (Lumix), HLG or S-Log3 (Sony) and the flat, grey picture becomes normal colours. No LUT file to find. Film offers to use it for every clip in one press. It is a neutral conversion made from the makers' published numbers, not their own look: for that, their LUT still loads as before.
+- **Smooth copies**: files bigger than full HD, and 10-bit 4:2:2 ones no graphics card can decode, get a small copy to edit with, made in the background while you work. The viewer plays the copy; **exports always read your original files**. Copies can be turned off or deleted in Preferences, which also shows the space they take.
+- **Desqueeze a folder of clips** (menu, and on the welcome panel): pick a folder, the lens and how to save, and every clip is saved again at its real, wide shape in a "Desqueezed" folder beside the originals. Nothing of yours is changed or replaced.
+- **A welcome panel** while the film is empty: add media, open a film, desqueeze a folder, and the films you worked on lately (they were remembered before, but shown nowhere).
+- **Scopes**, a button under the viewer for the curious: brightness across the frame and how much of the picture is at each level, with one plain sentence when whites are burnt out, blacks are crushed, or the picture looks like unconverted log footage.
+- Phosphor and the assistant can set what a clip was filmed in (`grade` command, `camera`).
+
+**Fixed**
+- The note for 10-bit 4:2:2 files told people to lower the preview quality or use the camera's proxy files. Film now does that for them.
+
 ## 0.2.2 — 2026-12-27
 
 Anamorphic made easier, and Film looks after your graphics card.

@@ -6,7 +6,7 @@ A beginner-first video editor for Linux, from the Phosphor suite (Cate-Tech).
 Bare bones on purpose: easy steps, real camera files, GPU preview, and
 nothing ever leaves your machine. First target camera: **Lumix S5II / S5IIX**.
 
-> Status: **0.2.2.** Built and tested on Rocky Linux 10.3, the reference
+> Status: **0.3.0.** Built and tested on Rocky Linux 10.3, the reference
 > system; what that covers is in [docs/TESTING.md](docs/TESTING.md). Its
 > self-test passes on a real RTX 4070 Ti Super; editing real camera footage
 > there is the next step.
@@ -27,8 +27,9 @@ nothing ever leaves your machine. First target camera: **Lumix S5II / S5IIX**.
 | **Overlays** | Picture-in-picture, logos and labels on two tracks over the film. |
 | **Shape** | One button turns the film into a vertical Short. Also square, 4:5, 4:3, scope. |
 | **Sound** | Camera sound plus 4 tracks. **Clap sync** for separate recorders. Music and effects folders, ten built-in effects, volume to 200%, fades, dubbing over a stretch, narration with a live meter. |
-| **Look** | .cube/.lut files (V-Log → V-709), white balance, brightness, shadows, highlights, contrast, colour strength. On the GPU, CPU fallback. |
-| **Anamorphic** | Desqueeze for full frame and Super 35, any factor 1.01–3.00×, Sirui lenses by name, live desqueeze from a capture card, exports that keep the recorded pixels. [docs/DESQUEEZE.md](docs/DESQUEEZE.md) |
+| **Look** | **Filmed in** V-Log, HLG or S-Log3: pick it and the flat picture becomes normal colours, no LUT file needed. .cube/.lut files too, white balance, brightness, shadows, highlights, contrast, colour strength. Scopes that say in plain words what is wrong. On the GPU, CPU fallback. |
+| **Heavy files** | 6K and 10-bit 4:2:2 camera files get a small copy to edit with, made in the background. Exports always read your originals. |
+| **Anamorphic** | Desqueeze for full frame and Super 35, any factor 1.01–3.00×, Sirui lenses by name, live desqueeze from a capture card, a whole folder of clips desqueezed in one go, exports that keep the recorded pixels. [docs/DESQUEEZE.md](docs/DESQUEEZE.md) |
 | **Photos** | JPEG, PNG, TIFF, WebP, and RAW (RW2, ARW, CR2, CR3, RAF, NEF…) through the full-size picture the camera stores inside. |
 | **Silver Screen Export** | MP4 for YouTube and X, Jellyfin, Blu-ray, AVI, GIF, or sound only. 480p to 6K, several sizes in one go. [docs/EXPORT.md](docs/EXPORT.md) |
 | **Assistant** | Load a GGUF model and say what you want changed. It proposes, you press Apply. [docs/LOCAL-AI.md](docs/LOCAL-AI.md) |

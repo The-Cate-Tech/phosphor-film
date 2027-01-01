@@ -380,6 +380,189 @@ pub fn save_lens(app: &Rc<App>, d: &crate::desqueeze::Desqueeze) {
     dlg.present(Some(&app.w().window));
 }
 
+// ------------------------------------------------------ desqueeze a folder
+
+/// Pick a folder of anamorphic clips and desqueeze them all.
+pub fn desqueeze_folder(app: &Rc<App>) {
+    let d = gtk::FileDialog::builder()
+        .title("Which folder are the squeezed clips in?")
+        .modal(true)
+        .build();
+    let a = app.clone();
+    d.select_folder(Some(&app.w().window), gio::Cancellable::NONE, move |r| {
+        let Some(dir) = r.ok().and_then(|f| f.path()) else {
+            return;
+        };
+        let files = crate::batch::videos_in(&dir);
+        if files.is_empty() {
+            a.toast("No videos in that folder");
+            return;
+        }
+        ask_desqueeze(&a, dir, files);
+    });
+}
+
+fn ask_desqueeze(app: &Rc<App>, dir: PathBuf, files: Vec<PathBuf>) {
+    use crate::desqueeze::{Choice, Coverage};
+    let n = files.len();
+    let s = if n == 1 { "" } else { "s" };
+    let dlg = adw::AlertDialog::new(
+        Some(&format!("Desqueeze {n} clip{s}")),
+        Some(
+            "Each clip is saved again at its real, wide shape. Your own files are not changed: \
+             the new ones go into a \u{201c}Desqueezed\u{201d} folder beside them.",
+        ),
+    );
+    let choices: Vec<Choice> = crate::desqueeze::choices(&app.state.borrow().settings.lenses)
+        .into_iter()
+        .filter(|c| *c != Choice::Off)
+        .collect();
+    let labels: Vec<String> = choices.iter().map(|c| c.label()).collect();
+    let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+    let lens = gtk::DropDown::from_strings(&refs);
+    let area = gtk::DropDown::from_strings(&["Full frame", "Super 35 / APS-C crop"]);
+    area.set_tooltip_text(Some(
+        "How the camera was set when you filmed. A Super 35 lens on a full-frame picture is trimmed to the part the lens covers.",
+    ));
+    let cams: Vec<&str> = crate::camera::Camera::ALL
+        .iter()
+        .map(|c| c.label())
+        .collect();
+    let cam = gtk::DropDown::from_strings(&cams);
+    let fmts: Vec<&str> = crate::batch::FORMATS.iter().map(|f| f.0).collect();
+    let fmt = gtk::DropDown::from_strings(&fmts);
+    let bx = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    bx.append(&super::inspector::labelled("Lens", &lens));
+    bx.append(&super::inspector::labelled("Camera set to", &area));
+    bx.append(&super::inspector::labelled("Filmed in", &cam));
+    bx.append(&super::inspector::labelled("Save as", &fmt));
+    dlg.set_extra_child(Some(&bx));
+    dlg.add_responses(&[("cancel", "Cancel"), ("go", "Desqueeze")]);
+    dlg.set_response_appearance("go", adw::ResponseAppearance::Suggested);
+    let a = app.clone();
+    dlg.connect_response(None, move |_, r| {
+        if r != "go" {
+            return;
+        }
+        let mut d = crate::desqueeze::Desqueeze {
+            footage_area: if area.selected() == 1 {
+                Coverage::Super35
+            } else {
+                Coverage::FullFrame
+            },
+            ..Default::default()
+        };
+        if let Some(c) = choices.get(lens.selected() as usize) {
+            c.apply(&mut d);
+        }
+        let camera = crate::camera::Camera::ALL[(cam.selected() as usize).min(3)];
+        let preset = crate::batch::FORMATS[(fmt.selected() as usize).min(1)].1;
+        run_desqueeze(&a, dir.clone(), files.clone(), d, camera, preset);
+    });
+    dlg.present(Some(&app.w().window));
+}
+
+fn run_desqueeze(
+    app: &Rc<App>,
+    dir: PathBuf,
+    files: Vec<PathBuf>,
+    lens: crate::desqueeze::Desqueeze,
+    camera: crate::camera::Camera,
+    preset: Preset,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    /// (clip number, its name, how far along it is, problems, finished)
+    type Seen = (usize, String, f64, Vec<String>, bool);
+    app.pause();
+    let n = files.len();
+    let out_dir = dir.join(crate::batch::OUT_DIR);
+    let seen: Arc<Mutex<Seen>> = Default::default();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let gpu = app.engine.borrow().gpu_grade;
+    {
+        let (seen, cancel, out_dir) = (seen.clone(), cancel.clone(), out_dir.clone());
+        std::thread::spawn(move || {
+            for (i, f) in files.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let name = f
+                    .file_name()
+                    .map(|x| x.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if let Ok(mut s) = seen.lock() {
+                    (s.0, s.1, s.2) = (i, name.clone(), 0.0);
+                }
+                let sn = seen.clone();
+                let r =
+                    crate::batch::run_one(f, &lens, camera, preset, &out_dir, gpu, &cancel, |p| {
+                        if let Ok(mut s) = sn.lock() {
+                            s.2 = p;
+                        }
+                    });
+                if let Err(e) = r {
+                    if e != "stopped" {
+                        if let Ok(mut s) = seen.lock() {
+                            s.3.push(format!("{name}: {e}"));
+                        }
+                    }
+                }
+            }
+            if let Ok(mut s) = seen.lock() {
+                s.4 = true;
+            }
+        });
+    }
+    let dlg = adw::AlertDialog::new(Some("Desqueezing…"), None);
+    let bar = gtk::ProgressBar::new();
+    bar.set_show_text(true);
+    dlg.set_extra_child(Some(&bar));
+    dlg.add_responses(&[("stop", "Stop")]);
+    let c = cancel.clone();
+    dlg.connect_response(None, move |_, _| c.store(true, Ordering::Relaxed));
+    dlg.present(Some(&app.w().window));
+    let a = app.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+        let (i, name, frac, problems, finished) = match seen.lock() {
+            Ok(s) => s.clone(),
+            Err(_) => return glib::ControlFlow::Break,
+        };
+        if !finished {
+            bar.set_fraction(((i as f64 + frac) / n as f64).clamp(0.0, 1.0));
+            bar.set_text(Some(&format!("{} of {n}: {name}", i + 1)));
+            return glib::ControlFlow::Continue;
+        }
+        dlg.force_close();
+        let stopped = cancel.load(Ordering::Relaxed);
+        let made = if stopped { i } else { n } - problems.len().min(n);
+        let s = if made == 1 { "" } else { "s" };
+        let mut body = format!("{made} clip{s} saved in\n{}", out_dir.display());
+        if stopped {
+            body.push_str("\n\nStopped before the rest. Run it again to carry on: finished clips get a new name, nothing is replaced.");
+        }
+        if !problems.is_empty() {
+            body.push_str("\n\nThese could not be done:\n");
+            body.push_str(&problems.join("\n"));
+        }
+        let done = adw::AlertDialog::new(Some("Desqueezed"), Some(&body));
+        done.add_responses(&[("ok", "OK"), ("open", "Show the folder")]);
+        let dir = out_dir.clone();
+        done.connect_response(None, move |_, r| {
+            if r == "open" {
+                let f = gio::File::for_path(&dir);
+                gtk::FileLauncher::new(Some(&f)).launch(
+                    gtk::Window::NONE,
+                    gio::Cancellable::NONE,
+                    |_| {},
+                );
+            }
+        });
+        done.present(Some(&a.w().window));
+        glib::ControlFlow::Break
+    });
+}
+
 // ---------------------------------------------------------------- export
 
 /// (menu name, what it's for). Same order as `preset_of`.
@@ -1382,6 +1565,40 @@ pub fn preferences(app: &Rc<App>) {
         a.rebuild_now();
     });
     look.add(&dec);
+    let sc = adw::SwitchRow::new();
+    sc.set_title("Smooth copies of heavy files");
+    sc.set_subtitle(
+        "6K and 10-bit 4:2:2 camera files are slow to play. Film makes a small copy to edit with. Exports always use your originals.",
+    );
+    sc.set_active(app.state.borrow().settings.smooth_copies);
+    let a = app.clone();
+    sc.connect_active_notify(move |r| {
+        a.state.borrow_mut().settings.smooth_copies = r.is_active();
+        a.rebuild_now();
+    });
+    look.add(&sc);
+    let used = adw::ActionRow::new();
+    used.set_title("Space the copies use");
+    used.set_subtitle(&crate::proxy::human(crate::proxy::size_on_disk()));
+    let clear = gtk::Button::with_label("Delete copies");
+    clear.set_valign(gtk::Align::Center);
+    clear.set_tooltip_text(Some(
+        "Your own files are not touched. Copies are made again when a film needs them.",
+    ));
+    let (a, u) = (app.clone(), used.clone());
+    clear.connect_clicked(move |_| {
+        // The viewer lets go of the copies first.
+        let was = std::mem::replace(&mut a.state.borrow_mut().settings.smooth_copies, false);
+        a.rebuild_now();
+        let freed = crate::proxy::clear();
+        a.state.borrow_mut().settings.smooth_copies = was;
+        a.state.borrow_mut().copies.skip.clear();
+        u.set_subtitle(&crate::proxy::human(crate::proxy::size_on_disk()));
+        a.toast(&format!("Freed {}", crate::proxy::human(freed)));
+        a.schedule_rebuild();
+    });
+    used.add_suffix(&clear);
+    look.add(&used);
     let auto = adw::SwitchRow::new();
     auto.set_title("Save my project by itself");
     auto.set_subtitle(

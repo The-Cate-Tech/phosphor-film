@@ -61,6 +61,18 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.3.0" date="2027-01-01">
+      <description>
+        <p>Trust the picture.</p>
+        <ul>
+          <li>Filmed in V-Log, HLG or S-Log3? Pick it and the flat picture becomes normal colours, no LUT file needed</li>
+          <li>Smooth copies: 6K and 10-bit 4:2:2 files edit smoothly, exports still use your originals</li>
+          <li>Desqueeze a whole folder of anamorphic clips in one go</li>
+          <li>A welcome panel with your recent films</li>
+          <li>Scopes that say in plain words what is wrong with the exposure</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-27">
       <description>
         <p>Anamorphic made easier: pick your lens from one menu at the top of a clip, or measure its real squeeze from something round in the picture. Film now checks your graphics card and codecs at every start and says what to do if something is missing.</p>

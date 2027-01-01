@@ -261,3 +261,33 @@ pixels wide. One factor per clip: drift within a shot isn't corrected.
 **D53 — The computer is checked at every start,** because a system update can
 break a driver any day. The last result is kept: only a change opens a
 window, so nobody is nagged daily about a card they've decided to leave.
+
+**D54 — Camera looks are built in, and are nobody's look.** A newcomer with
+V-Log footage sees a grey picture and is told to go and find a LUT file. So
+`camera.rs` converts V-Log, HLG and S-Log3 itself: the makers' published
+curves, colour matrices worked out from the published primaries (the V-Gamut
+one is tested against Panasonic's own), then Film's own gentle roll-off into
+white. It runs before the LUT and everything else. It is deliberately not a
+copy of any maker's LUT, which are theirs; those still load. It is 8-bit like
+the rest of the pipeline until 16-bit processing lands, so a strong grade on
+log footage can band.
+
+**D55 — Smooth copies are made without asking, and never reach an export.**
+Asking a newcomer "transcode to proxies?" is a tutorial topic. Film makes a
+full-HD copy (JPEG pictures, uncompressed sound, Matroska; encoders every
+distribution has) of any file bigger than full HD or in 10-bit 4:2:2, one at a
+time in the background, under the cache folder. Only the viewer's engine is
+handed copies (`Engine::copies`); `render` never is, and a test compares both
+paths. The copy's name comes from the file's path, size and date, so a changed
+file never shows a stale copy. Copies say JPEG's own colour coding out loud:
+without that, every colour came back slightly wrong (found by the test).
+Files filmed sideways are left alone for now.
+
+**D56 — Desqueeze a folder is the timeline, one clip at a time.** Each file
+becomes a one-clip film and goes through the normal export (`batch.rs`), so
+the result is what the timeline would have shown. Results go to a
+"Desqueezed" folder with a new name; nothing is overwritten, ever.
+
+**D57 — Scopes speak.** A waveform means nothing to a newcomer, so under the
+graphs is one sentence about the only three things they need to hear: burnt
+whites, crushed blacks, unconverted log footage. Off until asked for.

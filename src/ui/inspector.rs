@@ -800,6 +800,48 @@ pub fn rebuild(app: &Rc<App>) {
 
 fn look_section(app: &Rc<App>, panel: &gtk::Box, id: u64, g: &GradeParams) {
     let panel = &group(app, panel, "look", "Look");
+    use crate::camera::Camera;
+    let cams: Vec<&str> = Camera::ALL.iter().map(|c| c.label()).collect();
+    let cur = Camera::ALL.iter().position(|c| *c == g.camera).unwrap_or(0);
+    let a = app.clone();
+    let dd = dropdown(&cams, cur, move |i| {
+        let cam = Camera::ALL[i];
+        edit_clip(&a, id, |c| c.grade.camera = cam);
+        // The whole shoot is usually filmed the same way.
+        let others = {
+            let s = a.state.borrow();
+            s.project
+                .all_clips()
+                .filter(|(_, c)| c.id != id && c.has_picture() && c.grade.camera != cam)
+                .count()
+        };
+        if others > 0 {
+            let a2 = a.clone();
+            let s = if others == 1 { "" } else { "s" };
+            a.toast_action(
+                &format!("Also use {} for the other {others} clip{s}?", cam.label()),
+                "Use for all",
+                move || {
+                    a2.edit(|p| {
+                        p.each_clip_mut(|c| {
+                            if c.has_picture() {
+                                c.grade.camera = cam;
+                            }
+                        })
+                    });
+                },
+            );
+        }
+    });
+    dd.set_tooltip_text(Some(
+        "Flat, grey-looking footage was filmed in a log mode. Pick it here and Film turns it into normal colours.",
+    ));
+    panel.append(&labelled("Filmed in", &dd));
+    if g.camera != Camera::Normal {
+        panel.append(&note(
+            "A neutral conversion to normal colours. For the maker's own look, choose Normal colours here and load their LUT below.",
+        ));
+    }
     let labels: Vec<&str> = Style::ALL.iter().map(|s| s.label()).collect();
     let cur = Style::ALL.iter().position(|s| *s == g.style).unwrap_or(0);
     let a = app.clone();

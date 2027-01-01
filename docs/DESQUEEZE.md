@@ -71,3 +71,13 @@ Phosphor can do it in one line: `{"cmd":"desqueeze_all","factor":1.33}`.
 ## My lenses
 Name, factor, coverage, corner trim and notes, saved in
 `~/.config/phosphor-film/settings.json`, offered on every clip.
+
+## Desqueeze a folder (0.3.0)
+Menu, or the welcome panel: **Desqueeze a folder of clips**. Pick the folder,
+the lens, how the camera was set (full frame or Super 35 crop), what it was
+filmed in (normal, V-Log, HLG, S-Log3) and how to save (MP4 H.264, or MKV
+HEVC 10-bit). Every video in the folder (not its sub-folders) is saved again
+at its real shape in a `Desqueezed` folder beside the originals, named
+`NAME_desqueezed`. Your files are never changed, and a result is never
+written over: a second run gives `-2`. Stop at any time; nothing half-made is
+left. It is the same desqueeze and export as the timeline (`batch.rs`).

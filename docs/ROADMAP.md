@@ -10,6 +10,7 @@ built and tested there first. Other distributions follow.
 ## Done
 - **0.1** Timeline, clap sync, LUTs, desqueeze, titles, narration, Blu-ray and Jellyfin export.
 - **0.1.1** Seamless anamorphic, capture card with live desqueeze.
+- **0.3.0** Camera looks without a LUT file, smooth copies of heavy files, desqueeze a folder, welcome panel, scopes.
 - **0.2.2** One lens menu, measuring a lens from a clip, card and codecs checked at every start.
 - **0.2.1** In the software store, pictures on the timeline, true text sizes.
 - **0.2** The beginner toolbox: speed, transitions, effects, green screen, overlays, captions, assistant, shapes, exports, RPM.
@@ -24,12 +25,15 @@ built and tested there first. Other distributions follow.
 "Test pass" means `scripts/test-distros.sh`, the manual list, and one
 finished film exported on that system.
 
-## 0.3: trust the picture
-1. **16-bit processing** end to end, so heavy V-Log grades don't band. 0.2 works in 8-bit.
-2. **Proxies** for 6K ALL-I 4:2:2, including the S5II's own.
+## 0.3.x: trust the picture, the rest
+Done in 0.3.0: camera looks, smooth copies, scopes (histogram and waveform).
+1. **16-bit processing** end to end, so heavy V-Log grades don't band. Film still works in 8-bit, and the camera looks are applied in 8-bit too.
+2. Use the camera's own proxy files where the card has them, in place of making copies.
 3. **Split 4-channel XLR sound** onto separate tracks.
-4. Curves, colour wheels, scopes, log-space exposure.
+4. Curves, colour wheels, a vectorscope, log-space exposure.
 5. Close-focus squeeze correction for lenses whose factor drifts (e.g. Venus).
+6. More camera looks (Canon Log, F-Log, N-Log, D-Log), each checked against the maker's own paper.
+7. Desqueeze a folder: sub-folders, and a visually lossless editing format.
 
 ## 0.4: your channel
 1. **Brand kit**: logo, colours, fonts, opening and closing screens, used from one place.
