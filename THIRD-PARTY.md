@@ -90,7 +90,7 @@ NVIDIA code. It uses what the user installed (docs/CODECS.md):
 | graphene-sys | 0.22.9 | MIT |
 | gsk4 | 0.11.5 | MIT |
 | gsk4-sys | 0.11.5 | MIT |
-| gst-plugin-gtk4 | 0.15.2 (/home/claude/phosphor-film/third_party/gst-plugin-gtk4) | MPL-2.0 |
+| gst-plugin-gtk4 | 0.15.2 (third_party/gst-plugin-gtk4) | MPL-2.0 |
 | gstreamer | 0.25.4 | MIT OR Apache-2.0 |
 | gstreamer-app | 0.25.2 | MIT OR Apache-2.0 |
 | gstreamer-app-sys | 0.25.4 | MIT |

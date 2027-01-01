@@ -59,13 +59,13 @@ table() {
 } > build-aux/third-party-crates.md.tmp
 
 python3 - <<'EOF'
-import re
+import os, re
 doc = open("THIRD-PARTY.md").read()
 block = open("build-aux/third-party-crates.md.tmp").read()
 start, end = "<!-- crates:start -->", "<!-- crates:end -->"
 new = re.sub(re.escape(start) + r".*?" + re.escape(end),
              start + "\n" + block + end, doc, flags=re.S)
-open("THIRD-PARTY.md", "w").write(new)
+open("THIRD-PARTY.md", "w").write(new.replace(os.getcwd() + "/", ""))
 EOF
 rm build-aux/third-party-crates.md.tmp
 echo "THIRD-PARTY.md updated; all crate licenses are on the allow-list."
