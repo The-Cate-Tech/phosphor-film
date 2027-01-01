@@ -231,7 +231,7 @@ fn a_folder_of_clips_is_desqueezed() {
         let v = info.video.unwrap();
         assert_eq!((v.width, v.height), (850, 360), "{}", out.display());
         assert!((info.duration - 2.0).abs() < 0.15);
-        assert!(last > 0.5);
+        assert_eq!(last, 1.0);
     }
     // The originals are as they were, the results beside them, and a
     // second look at the folder doesn't pick the results up.

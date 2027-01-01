@@ -162,6 +162,8 @@ pub fn run_one(
         }
     }
     eng.finish()?;
+    // A short clip on a fast computer can be done before the first look.
+    progress(1.0);
     Ok(out)
 }
 
