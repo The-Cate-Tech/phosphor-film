@@ -13,9 +13,19 @@ cd "$(dirname "$0")/.."
 eng="$(command -v podman || command -v docker)"
 out=dist/distro-tests; mkdir -p "$out"
 bin=target/release/phosphor-film
-libtest=$(ls -t target/release/deps/phosphor_film-* | grep -v '\.d$' | while read f; do "$f" --list 2>/dev/null | grep -q "lut::tests" && echo "$f" && break; done)
-enginetest=$(ls -t target/release/deps/engine-* | grep -v '\.d$' | head -1)
-capturetest=$(ls -t target/release/deps/capture-* | grep -v '\.d$' | head -1)
+# cargo says where the test programs are; the folder has changed between versions of cargo
+test_program() {
+  cargo test --release --locked --no-run --message-format=json 2>/dev/null | python3 -c '
+import json, os, sys
+for line in sys.stdin:
+    try: m = json.loads(line)
+    except ValueError: continue
+    if m.get("executable") and m["profile"]["test"] and m["target"]["name"] == sys.argv[1] and sys.argv[2] in m["target"]["kind"]:
+        print(os.path.relpath(m["executable"])); break' "$1" "$2"
+}
+libtest=$(test_program phosphor_film lib)
+enginetest=$(test_program engine test)
+capturetest=$(test_program capture test)
 [ -x "$bin" ] && [ -n "$libtest" ] && [ -n "$enginetest" ] || { echo "build first: cargo build --release && cargo test --release --no-run"; exit 1; }
 
 # Optional proxy CA (for sandboxed build machines); harmless elsewhere.
