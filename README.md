@@ -92,6 +92,10 @@ phosphor-film --cmd '{"cmd":"status"}'
 | [TESTING](docs/TESTING.md) | What's tested, where, and the manual checklist |
 | [LICENSING](docs/LICENSING.md) | GPL-3.0-or-later, trademarks, third parties |
 
+## AI assistance
+
+Written with AI assistance (Claude, by Anthropic). Dennis Godowsky decides what it does and answers for it. Details: [AI-POLICY.md](AI-POLICY.md).
+
 ## Licence
 
 GPL-3.0-or-later. Copyright © 2026 Dennis Walter Godowsky. The names
